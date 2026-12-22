@@ -26,7 +26,7 @@ export const LIGHTING_LOOKS = {
     water: { sky: '#d9f1ff', sun: '#ffffff' },
     shadow: { center: [0, -14, -30], halfSize: 70, intensity: 0.75 },
     occlusion: { radius: 3, strength: 1.1 },
-    post: { contrast: 1.06, saturation: 1.03, bloom: { strength: 0.4, surface: 0.36, solid: 1.6 } },
+    post: { contrast: 1.06, saturation: 0.74, bloom: { strength: 0.4, surface: 0.36, solid: 1.6 } },
   },
   // Jeremy on the water here (2026-10): "closer to the sea bed = darker. closer to surface = more
   // cyan", "accentuate this darkness in the background and keep the foreground lighter", and "the
@@ -41,7 +41,7 @@ export const LIGHTING_LOOKS = {
     water: { sky: '#dff6ff', sun: '#fffdf0' },
     shadow: { center: [4, -14, -18], halfSize: 62, intensity: 0.92 },
     occlusion: { radius: 5, strength: 1.5 },
-    post: { contrast: 1.08, saturation: 1.05, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
+    post: { contrast: 1.08, saturation: 0.78, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
   },
   'the-shallows': {
     key: '#fff6e4',
@@ -53,6 +53,6 @@ export const LIGHTING_LOOKS = {
     water: { sky: '#f2fffa', sun: '#ffffff' },
     shadow: { center: [0, -24, -22], halfSize: 72, intensity: 0.8 },
     occlusion: { radius: 3, strength: 1.2 },
-    post: { contrast: 1.06, saturation: 1.03, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
+    post: { contrast: 1.06, saturation: 0.8, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
   },
 }

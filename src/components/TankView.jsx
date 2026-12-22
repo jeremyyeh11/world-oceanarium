@@ -5,6 +5,7 @@ import DiverCamera from './DiverCamera'
 import LightingPipeline from './LightingPipeline'
 import WaterCeiling from './WaterCeiling'
 import { LIGHTING_LOOKS } from '../data/lightingLooks'
+import { createRenderer } from '../utils/createRenderer'
 import { NEW_LIGHTING } from '../utils/lightingMode'
 import Biome from './Biome'
 import DebugPanel, { DebugDataStatus, DebugReadout } from './DebugPanel'
@@ -770,7 +771,7 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
         {/* The canvas covers the screen, not the whole stage (StageWindow); .tank-canvas
             in index.css counters the stage's pan so it stays put. Unset here so r3f's
             inline position and size give way to that rule. */}
-        <Canvas className="tank-canvas" style={{ position: undefined, width: undefined, height: undefined }} camera={{ fov: 61, near: 0.1, far: 200 }} dpr={[1, 1.5]} shadows={look ? 'percentage' : false} frameloop={paused ? 'never' : 'always'} onPointerMissed={zoomActive ? undefined : releaseFocus}>
+        <Canvas className="tank-canvas" style={{ position: undefined, width: undefined, height: undefined }} camera={{ fov: 61, near: 0.1, far: 200 }} dpr={[1, 1.5]} gl={createRenderer} shadows={look ? 'percentage' : false} frameloop={paused ? 'never' : 'always'} onPointerMissed={zoomActive ? undefined : releaseFocus}>
           <ResumeClock paused={paused} />
           {diagnosticsActive && <PerformanceDiagnostics onSample={setPerformanceStats} />}
           <StageWindow panRef={stagePanRef} maxAspect={tank?.camera?.maxStageAspect} />

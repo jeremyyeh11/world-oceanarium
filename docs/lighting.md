@@ -84,14 +84,13 @@ Keep the scene itself the same in every step, or each change builds all its shad
 
 ## Cost
 
-Desktop (RTX 5090), 1440 × 810, development build, no frame limit, while another program used most of
-the processor and graphics card. Median milliseconds a frame, two to six runs each. Runs varied up
-to twofold, so read these as a rough ceiling and not as a comparison of the backends.
+Desktop (RTX 5090), 1440 × 810, development build, no frame limit, `v0.53.0-dev_1`. Median milliseconds a
+frame, two runs each. Another program used the graphics card on and off, so runs varied up to twofold.
 
 | | WebGPU | WebGL 2 |
 | --- | --- | --- |
-| The Reefs | 3.9–7.7 | 7.6–7.7 |
-| The Shallows | 5.5–5.9 | 6.3–6.9 |
-| The Open Sea | 12.3–13.8 | 7.3–12.1 |
+| The Reefs | 4.4–7.3 | 15.3–15.4 |
+| The Shallows | 3.5–5.4 | 6.5–7.4 |
+| The Open Sea | 5.6 | 9.0–9.3 |
 
 No physical phone has been measured.

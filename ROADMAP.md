@@ -13,19 +13,6 @@ Status labels:
 
 ## Current work
 
-### Faster first load
-
-Status: `Current in development` — `v0.50.2-dev_1` (2026-12-22), from a load audit of `v0.50.1`.
-
-- [x] WebP fish textures and Atlas tiles, no Atlas download on the landing screen, year-long caching, local fonts.
-- [ ] Jeremy compares the fish on the Vercel preview with production, and the first load on a phone.
-- [ ] Bake The Reefs' coral placement at build time: it is the same every visit, yet takes about 8 s
-  of CPU and 13 s of the wait on a desktop. `Next`
-- [ ] Shader link freeze entering The Reefs (about 3 s on a desktop, 27 programs): link in the background
-  and share programs between species. Turning `checkShaderErrors` off only moves the wait. `Backlog`
-- [ ] Split the bundle so the landing screen does not wait for the 3D code (488 KB to about 120 KB). `Backlog`
-- [ ] The Reefs needs about 390 MB of decoded textures, the others about 80 MB: measure on a phone first. `Backlog`
-
 ### Yellowfin Tuna follow-ups
 
 Status: `Next` — after clean `v0.40.0`, accepted from `v0.40.0-dev_6` on 2026-10-27.
@@ -169,6 +156,21 @@ Review gates:
 - [ ] Jeremy confirms the type split and the per-doc template before the first new-type implementation starts.
 
 ## Shipped, with open follow-ups
+
+### Faster first load
+
+Status: shipped in clean `v0.50.2` (2026-12-22), accepted from `v0.50.2-dev_1`,
+[PR #205](https://github.com/jeremyyeh11/world-oceanarium/pull/205), from a load audit of `v0.50.1`.
+
+- [x] WebP fish textures and Atlas tiles, no Atlas download on the landing screen, year-long caching, local fonts.
+- [x] Jeremy accepted #205 for clean promotion and merge on 2026-12-22.
+- [ ] Physical-phone check of the fish textures and the first load. `Backlog`
+- [ ] Bake The Reefs' coral placement at build time: it is the same every visit, yet takes about 8 s
+  of CPU and 13 s of the wait on a desktop. `Next`
+- [ ] Shader link freeze entering The Reefs (about 3 s on a desktop, 27 programs): link in the background
+  and share programs between species. Turning `checkShaderErrors` off only moves the wait. `Backlog`
+- [ ] Split the bundle so the landing screen does not wait for the 3D code (488 KB to about 120 KB). `Backlog`
+- [ ] The Reefs needs about 390 MB of decoded textures, the others about 80 MB: measure on a phone first. `Backlog`
 
 ### The Shallows seagrass
 

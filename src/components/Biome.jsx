@@ -3,6 +3,8 @@ import { environmentLoader } from '../loading/environmentRuntime'
 import Environment from './Environment'
 import { landscapeForTank } from '../data/landscapes'
 import Fish from './Fish'
+import FishBatchLayer from './FishBatchLayer'
+import { retainFishMaterials } from './fishMaterials'
 import OceanBubbles from './OceanBubbles'
 import SardineInstancedLayer from './SardineInstancedLayer'
 import { SPECIES_BY_KEY, creaturesForTank, resolveSpecies } from '../utils/speciesLookup'
@@ -110,6 +112,8 @@ function groupFollowersForCreatures(creatures) {
 }
 
 export default function Biome({ name, tank = null, creatures, tankVisitSeed = 0, selectedCreatureId, zoomActive, debugSunBaskRequestId = 0, soloRuntimeRecoveryEnabled = true, hideSelectionSilhouette = false, debug = false, debugView = 'all', debugLayers = null, debugLodView = false, debugStatsEnabled = false, debugInspectorEnabled = false, debugSimulationSpeed = 1, onCreatureClick, onCreatureReady, onRuntimeRecoveryNeeded }) {
+  // The tank's fish share their species' materials, which go when the tank does.
+  useLayoutEffect(() => retainFishMaterials(), [])
   // Retire failed target geometry only after this scene has actually unmounted.
   useLayoutEffect(() => tank?.id ? environmentLoader.retainScene(tank.id) : undefined, [tank?.id])
   const visibleCreatures = useMemo(
@@ -159,12 +163,6 @@ export default function Biome({ name, tank = null, creatures, tankVisitSeed = 0,
     [visibleCreatures],
   )
 
-  // A landscape's caustics as they fall on its animals (`caustics.fish` overrides), or none.
-  const fishCaustics = useMemo(() => {
-    const caustics = landscapeForTank(tank)?.caustics
-    return caustics?.fish ? { ...caustics, ...caustics.fish } : null
-  }, [tank])
-
   return (
     <group>
       <Environment biome={name} landscape={landscapeForTank(tank)} environmentId={tank?.id} debugLodView={debugLodView} />
@@ -192,7 +190,6 @@ export default function Biome({ name, tank = null, creatures, tankVisitSeed = 0,
             debugInspectorEnabled={debugInspectorEnabled && selected}
             debugSimulationSpeed={debugSimulationSpeed}
             school={school}
-            caustics={fishCaustics}
             pair={pairByCreatureId.get(creature.id) ?? null}
             modelVariantKey={creatureSexModelVariantKey(creature, SPECIES_BY_KEY.get(creature.species), school?.modelVariantKey ?? null)}
             onClick={onCreatureClick}
@@ -201,6 +198,7 @@ export default function Biome({ name, tank = null, creatures, tankVisitSeed = 0,
           />
         )
       })}
+      <FishBatchLayer />
     </group>
   )
 }

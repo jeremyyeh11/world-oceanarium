@@ -1,49 +1,59 @@
-// Per-reserve settings of the lighting redesign (docs/lighting.md), merged over the tank's own
-// `lighting` (species.js) unless the page asks for the classic look (utils/lightingMode.js).
+// Per-reserve settings of the lighting (docs/lighting.md), merged over the tank's own `lighting`
+// (species.js).
 //
-//   sunIntensity, skyIntensity   the shadow-casting key light and the soft light from all round
-//   envStops     the reflected world: a bright round window of sky overhead, dark water below, so
-//                backs and wet edges catch light from above and bellies stay in shade
-//   water        the surface seen from below: `sky` through the window, `sun` its hot spot,
-//                `mirror`/`deep` the water reflected outside it (near the horizon / straight down)
+//   key, sunIntensity   the sun: its colour, and its strength before the water takes its share
+//   env          the soft light from all round, and what wet skin reflects: `sky` seen through the
+//                round window overhead, `skyLight` times as bright as a white page; `floor` the
+//                light the sea bed throws back up; `intensity` scales it all
+//   exposure     as on a camera
+//   density      how thick the water is
+//   heightFog    the water's colours, as wanted on the screen, and how it takes light
+//                (utils/heightFog.js waterFor)
+//   water        the surface seen from below: `sky` through the window, `sun` its hot spot
 //   shadow       the sun shadow's centre and half-width in WU, and how much light it takes
-//   occlusion    contact shading: radius in WU, strength, and the colour it sinks to
+//   occlusion    contact shading: how far off (WU) things shade each other, and how strongly
+//   post         the finish (lighting/framePipeline.js): `contrast` and `saturation`, 1 = untouched;
+//                `bloom` the glow's strength, and how bright the water's surface and solid things
+//                must be to have any
 export const LIGHTING_LOOKS = {
   'open-sea': {
-    sunIntensity: 2.3,
-    skyIntensity: 1.1,
-    envStops: [[0, '#d8f0ff'], [0.2, '#a6d6fb'], [0.29, '#2f7cc9'], [0.5, '#0e4a9c'], [0.75, '#05204f'], [1, '#021033']],
-    backgroundStops: [
-      [0, '#6db9f2'],
-      [0.18, '#3b8fdd'],
-      [0.32, '#1c66ba'],
-      [0.45, '#124a96'],
-      [0.56, '#0c3777'],
-      [0.75, '#072354'],
-      [1, '#04163a'],
-    ],
+    key: '#e4f2ff',
+    sunIntensity: 5,
+    exposure: 1.04,
+    env: { sky: '#d9f0ff', skyLight: 1.5, floor: '#0a2f70', intensity: 1 },
     fog: '#0f4388',
-    density: 0.022,
-    heightFog: { low: '#0a2f6b', high: '#2f80cf', yLow: -34, yHigh: 4.6, strength: 1, seabedLight: 0.7 },
-    water: { sky: '#d9f1ff', sun: '#ffffff', mirror: '#1a5fb0', deep: '#0b3a7c' },
-    shadow: { center: [0, -14, -30], halfSize: 70, intensity: 0.6 },
-    occlusion: { radius: 1.6, strength: 0.7, color: '#04163a' },
+    density: 0.023,
+    heightFog: { low: '#030f34', mid: '#0b3f8c', high: '#46a2ea', yLow: -34, yHigh: 12, reach: 38, clear: 14, loss: [1.7, 1, 0.75], seabedLight: 0.7, sunLow: '#5c86b8', glow: 0.25 },
+    water: { sky: '#d9f1ff', sun: '#ffffff' },
+    shadow: { center: [0, -14, -30], halfSize: 70, intensity: 0.75 },
+    occlusion: { radius: 3, strength: 1.1 },
+    post: { contrast: 1.06, saturation: 1.03, bloom: { strength: 0.4, surface: 0.36, solid: 1.6 } },
   },
+  // Jeremy on the water here (2026-10): "closer to the sea bed = darker. closer to surface = more
+  // cyan", "accentuate this darkness in the background and keep the foreground lighter", and "the
+  // dark also = more deep blue rather than black".
   'the-reefs': {
-    sunIntensity: 3.4,
-    skyIntensity: 1.05,
-    envStops: [[0, '#eefaff'], [0.2, '#b9e4f7'], [0.29, '#3f97cf'], [0.5, '#1c5f98'], [0.75, '#0c3563'], [1, '#07213f']],
-    water: { sky: '#dff6ff', sun: '#fffdf0', mirror: '#2a86bd', deep: '#11508f' },
-    shadow: { center: [4, -14, -18], halfSize: 62, intensity: 0.85 },
-    occlusion: { radius: 2.2, strength: 1.15, color: '#061a34' },
+    key: '#ffecc8',
+    sunIntensity: 13,
+    exposure: 1.02,
+    env: { sky: '#dcf2ff', skyLight: 0.9, intensity: 1 },
+    density: 0.027,
+    heightFog: { low: '#051a40', mid: '#11509c', high: '#48a8ee', yLow: -22, yHigh: 9, reach: 36, clear: 24, loss: [2.3, 1.12, 0.75], seabedLight: 0.25, sunLow: '#a9bcc4', glow: 0.25 },
+    water: { sky: '#dff6ff', sun: '#fffdf0' },
+    shadow: { center: [4, -14, -18], halfSize: 62, intensity: 0.92 },
+    occlusion: { radius: 5, strength: 1.5 },
+    post: { contrast: 1.08, saturation: 1.05, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
   },
   'the-shallows': {
-    sunIntensity: 2.6,
-    skyIntensity: 0.85,
-    exposure: 0.98,
-    envStops: [[0, '#f7fffb'], [0.2, '#d3f3ea'], [0.29, '#6fc4ba'], [0.5, '#3c9c98'], [0.75, '#2f7672'], [1, '#6f9384']],
-    water: { sky: '#f2fffa', sun: '#ffffff', mirror: '#58b3ab', deep: '#3c9c98' },
-    shadow: { center: [0, -24, -22], halfSize: 72, intensity: 0.75 },
-    occlusion: { radius: 1.8, strength: 0.9, color: '#123c42' },
+    key: '#fff6e4',
+    sunIntensity: 7.5,
+    exposure: 1,
+    env: { sky: '#f2fffb', skyLight: 0.8, floor: '#5f6a4c', intensity: 1 },
+    density: 0.022,
+    heightFog: { low: '#0b5a6c', mid: '#1b98a4', high: '#84e6de', yLow: -32, yHigh: 18, reach: 38, clear: 22, loss: [1.8, 0.85, 1], seabedLight: 0.85, sunLow: '#d4e8dc', glow: 0.2 },
+    water: { sky: '#f2fffa', sun: '#ffffff' },
+    shadow: { center: [0, -24, -22], halfSize: 72, intensity: 0.8 },
+    occlusion: { radius: 3, strength: 1.2 },
+    post: { contrast: 1.06, saturation: 1.03, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
   },
 }

@@ -304,11 +304,7 @@
    source, multiply and normal blending are identical (b x 0 == 0), and the
    error grows only with how far the source sits from black. Worst case across
    the scene palette is 2.7/255 on a single channel, in the deepest blacks —
-   about 1%, and 0.00 against white UI text.
-
-   The two tank overlays are NOT convertible this way and keep their blend
-   modes: .tank-depth-absorption would shift 16.2/255 and .tank-top-exposure
-   18.4/255, because both carry real colour rather than near-black. */
+   about 1%, and 0.00 against white UI text. */
 
 /* A slow brightness breathe — a real tube never holds a perfectly steady level.
    Eased rather than stepped now: the stepped

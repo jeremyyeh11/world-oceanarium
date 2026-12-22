@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react'
 
 // Public files the app asks for through `assetUrl` (src/utils/assetUrl.js). Vite copies public/
 // as it is, without hashed names, so their content hashes go into the bundle instead.
-const VERSIONED_FOLDERS = ['models', 'atlas', 'hdr', 'reserves']
+const VERSIONED_FOLDERS = ['models', 'atlas', 'reserves']
 
 function assetVersions() {
   const root = fileURLToPath(new URL('./public', import.meta.url))
@@ -23,8 +23,26 @@ function assetVersions() {
   return versions
 }
 
+// The app draws with three/webgpu alone, but r3f and drei import plain `three`, which would ship the
+// old WebGLRenderer and its shaders too. In a build both names mean three/webgpu. It lacks only
+// these seven; r3f and drei mention them in code that never runs here.
+const WEBGL_ONLY = ['ShaderChunk', 'ShaderLib', 'UniformsLib', 'UniformsUtils', 'WebGLCubeRenderTarget', 'WebGLRenderer', 'WebGLUtils']
+
+function onlyWebGPURenderer() {
+  const id = '\0three-without-webgl'
+  return {
+    name: 'only-webgpu-renderer',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId: source => (source === 'three' ? id : null),
+    load: source => (source === id
+      ? `export * from 'three/webgpu'\nclass Absent {}\nexport { ${WEBGL_ONLY.map(name => `Absent as ${name}`).join(', ')} }`
+      : null),
+  }
+}
+
 export default defineConfig(({ command }) => ({
-  plugins: [react()],
+  plugins: [onlyWebGPURenderer(), react()],
   define: { __ASSET_VERSIONS__: JSON.stringify(command === 'build' ? assetVersions() : {}) },
   build: {
     // Small font subsets stay files: inlined, every visitor would download all of them.

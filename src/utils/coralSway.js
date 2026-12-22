@@ -1,10 +1,14 @@
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
-import { applyCaustics, causticsCacheKey } from './caustics'
+import {
+  attribute, cameraViewMatrix, faceDirection, materialNormal, positionLocal, renderGroup, select, uniform, uv, vec2, vec3, vec4,
+} from 'three/tsl'
+import { toNodeMaterial } from './nodeMaterial.js'
+import { SUN_DIRECTION } from './sun.js'
 
 // Soft corals swaying in the surge (docs/procedural/coral-sway.md): a sea fan rocks back and forth
 // across the current, its holdfast still and its rim swinging furthest, with a smaller, faster
-// flutter that grows toward the rim. All of it is a vertex offset in the material's shader, from
+// flutter that grows toward the rim. All of it is a vertex offset in the material (TSL), from
 // two attributes baked into the geometry when it is placed (addSwayAttributes), so merged meshes
 // sway too and the CPU does nothing per frame but advance one shared clock.
 //
@@ -16,10 +20,8 @@ import { applyCaustics, causticsCacheKey } from './caustics'
 // keeps the stem near the holdfast nearly still, the way a fan's trunk is stiff and its outer
 // branches bend.
 
-// Shared by reference with every patched material, so one write moves them all.
-export const SWAY_TIME = { value: 0 }
-
-const f = value => Number(value).toFixed(4)
+// One uniform in every swaying material, so one write moves them all.
+export const SWAY_TIME = uniform(0).setGroup(renderGroup)
 
 // Advances the sway clock in a canvas's frame loop. Seconds of wall time, so the tank and the
 // Atlas, each with its own canvas, agree.
@@ -67,13 +69,20 @@ export function addSwayAttributes(geometry, { origin, direction, amplitude, reac
 function pointNormals(geometry) {
   const position = geometry.attributes.position
   const index = geometry.index
-  const keyOf = i => `${Math.round(position.getX(i) * 1e4)},${Math.round(position.getY(i) * 1e4)},${Math.round(position.getZ(i) * 1e4)}`
+  // One whole number per point, which a Map looks up several times faster than text. Exact while the
+  // geometry is under 20 units across.
+  geometry.computeBoundingBox()
+  const { min, max } = geometry.boundingBox
+  const across = axis => Math.round((max[axis] - min[axis]) * 1e4) + 2
+  const [ny, nz] = [across('y'), across('z')]
+  const keyOf = i => (Math.round((position.getX(i) - min.x) * 1e4) * ny + Math.round((position.getY(i) - min.y) * 1e4)) * nz + Math.round((position.getZ(i) - min.z) * 1e4)
   const sums = new Map()
   const keys = new Array(position.count)
   for (let i = 0; i < position.count; i++) keys[i] = keyOf(i)
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
+  const face = new THREE.Vector3()
   const count = index ? index.count : position.count
   for (let k = 0; k < count; k += 3) {
     const [i, j, l] = index ? [index.getX(k), index.getX(k + 1), index.getX(k + 2)] : [k, k + 1, k + 2]
@@ -81,7 +90,7 @@ function pointNormals(geometry) {
     b.fromBufferAttribute(position, j).sub(a)
     c.fromBufferAttribute(position, l).sub(a)
     // Area-weighted: the cross product's length is twice the face's area.
-    const face = new THREE.Vector3().crossVectors(b, c)
+    face.crossVectors(b, c)
     for (const v of [i, j, l]) {
       const sum = sums.get(keys[v])
       if (sum) sum.add(face)
@@ -92,38 +101,56 @@ function pointNormals(geometry) {
   return keys.map(key => sums.get(key) ?? new THREE.Vector3(0, 1, 0))
 }
 
+// How far a vertex has swung at this moment, in the geometry's space.
+function swayOffset({ period, flutter, orbit = 0 }) {
+  const flex = attribute('aSwayFlex', 'float')
+  const sway = attribute('aSway', 'vec4')
+  const time = SWAY_TIME.mul((Math.PI * 2) / period).add(sway.w).toVar()
+  const wave = time.sin().add(flex.mul(flutter).mul(time.mul(2.7).add(flex.mul(4)).sin()))
+  let offset = sway.xyz.mul(wave)
+  // Across the current, level: the swing's direction turned a quarter about up.
+  if (orbit > 0) offset = offset.add(vec3(sway.z.negate(), 0, sway.x).mul(time.cos().mul(orbit)))
+  return offset.mul(flex.mul(flex))
+}
+
+// A lattice cut out by its texture's alpha thins to nothing far off, because the smaller copies of
+// the texture average each branch with the gaps round it. Raising the alpha a little for each
+// smaller copy in use keeps about the same share of the lattice solid at any distance.
+function latticeOpacity(map) {
+  const { width, height } = map.image
+  const texel = uv().mul(vec2(width, height))
+  const level = texel.dFdx().dot(texel.dFdx()).max(texel.dFdy().dot(texel.dFdy())).log2().mul(0.5)
+  return level.clamp(0, 6).mul(0.12).add(1)
+}
+
 /**
- * Patch a material to sway (and take the landscape's caustics, utils/caustics.js). settings
- * (landscapes.js `seaFans.sway`, `leatherCorals.sway`):
+ * Makes a coral's material sway. Returns the material to draw with: the one given when it is
+ * already a node material, else a node copy of it. settings (landscapes.js `seaFans.sway`,
+ * `leatherCorals.sway`):
  *   period   seconds for one swing back and forth (the surge)
  *   flutter  the faster ripple's share of the swing at the rim
  *   orbit    optional: the swing across the current, as a share of the swing along it, a quarter
  *            period behind, so the top traces an ellipse in the level plane instead of a line
  *            (a toadstool's cap circling on its stalk; a fan, which bends one way only, has none)
  */
-export function applyCoralSway(material, settings, caustics = null) {
-  const orbit = settings.orbit ?? 0
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uSwayTime = SWAY_TIME
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uSwayTime;\nattribute float aSwayFlex;\nattribute vec4 aSway;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-      {
-        float swayT = uSwayTime * ${f((Math.PI * 2) / settings.period)} + aSway.w;
-        float swayWave = sin(swayT) + ${f(settings.flutter)} * aSwayFlex * sin(2.7 * swayT + 4.0 * aSwayFlex);
-        transformed += aSway.xyz * (aSwayFlex * aSwayFlex) * swayWave;${orbit > 0 ? `
-        // Across the current, level: the swing's direction turned a quarter about up.
-        transformed += vec3(-aSway.z, 0.0, aSway.x) * (aSwayFlex * aSwayFlex) * ${f(orbit)} * cos(swayT);` : ''}
-      }`)
-    // Both faces lit alike: a double-sided material turns a back face's normal round, so the
-    // side of a fan facing away from the sun shaded dark and read as missing (Jeremy, 2026-10-26:
-    // "render the fan plane on both sides"). A thin lattice is lit through, so the back face
-    // keeps the front's normal.
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-      #ifdef DOUBLE_SIDED
-        normal *= faceDirection;
-      #endif`)
-    applyCaustics(shader, caustics)
+export function applyCoralSway(material, settings) {
+  const node = toNodeMaterial(material)
+  node.positionNode = positionLocal.add(swayOffset(settings))
+  // Both faces lit alike: a double-sided material turns a back face's normal round, so the side of
+  // a fan facing away from the sun shaded dark and read as missing (Jeremy, 2026-10-26: "render the
+  // fan plane on both sides"). A solid part keeps its front's normal on both faces. A lattice is
+  // one thin sheet the sun shines through, so its normal always leans to the sun's side; and its
+  // branches are round, so some of each faces the sun even where the sheet stands edge-on to it.
+  if (node.side === THREE.DoubleSide) {
+    if (node.alphaTest > 0) {
+      const sun = cameraViewMatrix.mul(vec4(SUN_DIRECTION, 0)).xyz
+      const normal = materialNormal.toVar()
+      node.normalNode = select(normal.dot(sun).lessThan(0), normal.negate(), normal).add(sun.mul(0.6)).normalize()
+    } else {
+      node.normalNode = materialNormal.mul(faceDirection)
+    }
   }
-  material.customProgramCacheKey = () => `coral-sway:${f(settings.period)}:${f(settings.flutter)}:${f(orbit)}:lit-both|${causticsCacheKey(caustics)}`
+  if (node.alphaTest > 0 && node.map) node.opacityNode = latticeOpacity(node.map)
+  node.needsUpdate = true
+  return node
 }

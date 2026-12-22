@@ -1,6 +1,10 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { Fn, attribute, cameraPosition, dot, float, length, max, modelViewMatrix, modelWorldMatrix, normalize, pow, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { createSpriteGeometry, spriteCorner, spriteVertex } from '../utils/spriteQuads'
+import { SUN_IN_WATER } from '../utils/waterWaves'
 
 const BUBBLE_COUNT = 24
 const SPREAD_X = 18
@@ -10,38 +14,31 @@ const SPREAD_Z = 7
 const MIN_LIFETIME = 2.1
 const MAX_LIFETIME = 3.8
 
-const VERTEX_SHADER = /* glsl */ `
-  attribute float aBaseSize;
-  attribute float aLifeScale;
-  uniform float uSizeScale;
-  varying float vAlpha;
+function createBubbleMaterial({ depthTest, opacityScale, sizeScale }) {
+  const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest, blending: THREE.AdditiveBlending, fog: false })
+  material.name = 'bubbles'
+  const centre = attribute('aCentre', 'vec3')
+  const life = attribute('aLifeScale', 'float')
+  const away = modelViewMatrix.mul(vec4(centre, 1)).z.negate()
+  material.vertexNode = spriteVertex(centre, attribute('aBaseSize', 'float').mul(sizeScale).mul(life).mul(float(42).div(max(1, away))))
 
-  void main() {
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
+  const world = modelWorldMatrix.mul(vec4(centre, 1)).xyz
+  // Brightest with the sun behind it; a bubble right at the lens fades instead of filling the view.
+  const sunBehind = pow(max(dot(normalize(world.sub(cameraPosition)), vec3(SUN_IN_WATER.x, SUN_IN_WATER.y, SUN_IN_WATER.z)), 0), 3)
+  const light = varying(smoothstep(0, 0.18, life).mul(sunBehind.mul(1.8).add(1)).mul(smoothstep(0.3, 1.4, away)))
 
-    float perspective = 42.0 / max(1.0, -mvPosition.z);
-    gl_PointSize = aBaseSize * uSizeScale * aLifeScale * perspective;
-    vAlpha = smoothstep(0.0, 0.18, aLifeScale);
-  }
-`
-
-const FRAGMENT_SHADER = /* glsl */ `
-  uniform float uOpacityScale;
-  varying float vAlpha;
-
-  void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float dist = length(uv);
-    float shell = smoothstep(0.5, 0.34, dist);
-    float rim = smoothstep(0.34, 0.48, dist) * 0.45;
-    float highlight = smoothstep(0.13, 0.0, length(uv - vec2(-0.16, 0.15))) * 0.55;
-    float alpha = (shell * 0.18 + rim + highlight) * vAlpha * 0.34 * uOpacityScale;
-
-    if (dist > 0.5 || alpha < 0.01) discard;
-    gl_FragColor = vec4(0.74, 0.94, 1.0, alpha);
-  }
-`
+  material.colorNode = Fn(() => {
+    const uv = varying(spriteCorner).toVar()
+    const dist = length(uv).toVar()
+    dist.greaterThan(0.5).discard()
+    const shell = smoothstep(0.34, 0.5, dist).oneMinus()
+    const rim = smoothstep(0.34, 0.48, dist).mul(0.45).mul(smoothstep(0.47, 0.5, dist).oneMinus())
+    const highlight = smoothstep(0, 0.13, length(uv.sub(vec2(-0.16, 0.15)))).oneMinus().mul(0.55)
+    const alpha = shell.mul(0.18).add(rim).add(highlight).mul(light).mul(0.27 * opacityScale)
+    return vec4(vec3(0.5, 0.86, 1), alpha)
+  })()
+  return material
+}
 
 function randomRange(min, max) {
   return min + Math.random() * (max - min)
@@ -68,10 +65,9 @@ function respawn(index, positions, baseSizes, lifeScales, ages, lifetimes, veloc
 }
 
 export default function OceanBubbles({ count = BUBBLE_COUNT, depthTest = true, maxY = MAX_Y, minY = MIN_Y, opacityScale = 1, renderOrder = 0, sizeScale = 1, spreadX = SPREAD_X, spreadZ = SPREAD_Z }) {
-  const pointsRef = useRef()
   const state = useRef(null)
 
-  const attributes = useMemo(() => {
+  const geometry = useMemo(() => {
     const bounds = { maxY, minY, spreadX, spreadZ }
     const positions = new Float32Array(count * 3)
     const baseSizes = new Float32Array(count)
@@ -85,17 +81,20 @@ export default function OceanBubbles({ count = BUBBLE_COUNT, depthTest = true, m
     }
 
     state.current = { ages, bounds, lifetimes, velocities }
-    return { positions, baseSizes, lifeScales }
+    return createSpriteGeometry({ aCentre: [positions, 3], aBaseSize: [baseSizes, 1], aLifeScale: [lifeScales, 1] }, THREE.DynamicDrawUsage)
   }, [count, maxY, minY, spreadX, spreadZ])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  const material = useMemo(() => createBubbleMaterial({ depthTest, opacityScale, sizeScale }), [depthTest, opacityScale, sizeScale])
+  useEffect(() => () => material.dispose(), [material])
 
-  useFrame(({ clock }, delta) => {
-    const points = pointsRef.current
-    if (!points || !state.current) return
+  useFrame(({ clock }, elapsed) => {
+    if (!state.current) return
+    // Around the loading screen the clock can jump, even backward.
+    const delta = THREE.MathUtils.clamp(elapsed, 0, 0.1)
 
-    const posAttr = points.geometry.attributes.position
-    const scaleAttr = points.geometry.attributes.aLifeScale
-    const pos = posAttr.array
-    const lifeScales = scaleAttr.array
+    const { aCentre, aBaseSize, aLifeScale } = geometry.attributes
+    const pos = aCentre.array
+    const lifeScales = aLifeScale.array
     const { ages, bounds, lifetimes, velocities } = state.current
     const t = clock.getElapsedTime()
 
@@ -109,7 +108,8 @@ export default function OceanBubbles({ count = BUBBLE_COUNT, depthTest = true, m
 
       const normalizedAge = ages[i] / lifetimes[i]
       if (normalizedAge >= 1 || pos[i * 3 + 1] > bounds.maxY) {
-        respawn(i, pos, points.geometry.attributes.aBaseSize.array, lifeScales, ages, lifetimes, velocities, bounds)
+        respawn(i, pos, aBaseSize.array, lifeScales, ages, lifetimes, velocities, bounds)
+        aBaseSize.needsUpdate = true
         continue
       }
 
@@ -120,29 +120,9 @@ export default function OceanBubbles({ count = BUBBLE_COUNT, depthTest = true, m
       lifeScales[i] = lifeCurve(normalizedAge)
     }
 
-    posAttr.needsUpdate = true
-    scaleAttr.needsUpdate = true
+    aCentre.needsUpdate = true
+    aLifeScale.needsUpdate = true
   })
 
-  return (
-    <points ref={pointsRef} frustumCulled={false} renderOrder={renderOrder}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[attributes.positions, 3]} />
-        <bufferAttribute attach="attributes-aBaseSize" args={[attributes.baseSizes, 1]} />
-        <bufferAttribute attach="attributes-aLifeScale" args={[attributes.lifeScales, 1]} />
-      </bufferGeometry>
-      <shaderMaterial
-        vertexShader={VERTEX_SHADER}
-        fragmentShader={FRAGMENT_SHADER}
-        uniforms={{
-          uOpacityScale: { value: opacityScale },
-          uSizeScale: { value: sizeScale },
-        }}
-        transparent
-        depthWrite={false}
-        depthTest={depthTest}
-        blending={THREE.AdditiveBlending}
-      />
-    </points>
-  )
+  return <mesh geometry={geometry} material={material} raycast={() => null} frustumCulled={false} renderOrder={renderOrder} />
 }

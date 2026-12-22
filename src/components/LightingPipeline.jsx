@@ -1,40 +1,36 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { RenderPipeline } from 'three/webgpu'
-import { pass } from 'three/tsl'
-import { LITE_GPU } from '../utils/lightingMode'
+import { createFramePipeline } from '../lighting/framePipeline'
+import { chooseQuality, createGovernor } from '../lighting/quality'
+import { markShadows } from '../utils/markShadows'
 
-// Frames per shadow redraw. Most of it is the reef, which never moves.
-const SHADOW_INTERVAL = LITE_GPU ? 4 : 2
+const QUALITY = chooseQuality(typeof window === 'undefined' ? '' : window.location.search)
 
-// Which meshes throw and take the sun's shadow. Scenery and animals are built all over the app
-// and load at different times, so they are marked here as they appear. Glass-like and unlit
-// things (light shafts, bubbles, the water, tap targets) stay out of it.
-function markShadows(world) {
-  world.traverse(object => {
-    if (!object.isMesh || object.userData.shadowsMarked) return
-    const material = Array.isArray(object.material) ? object.material[0] : object.material
-    if (!material) return
-    object.userData.shadowsMarked = true
-    if (!(material.isMeshStandardMaterial || material.isMeshStandardNodeMaterial) || object.userData.interactionProxy) return
-    object.receiveShadow = true
-    // The sand takes shadows but lies under everything, so it never throws one.
-    object.castShadow = !object.userData.noSunShadow
-  })
-}
-
-export default function LightingPipeline() {
+// Draws the tank (docs/lighting.md), in place of r3f's own render. The sun's shadow map is redrawn
+// at its own pace by SceneLighting.jsx. `look`: the reserve's entry in data/lightingLooks.js.
+export default function LightingPipeline({ look }) {
   const gl = useThree(state => state.gl)
   const scene = useThree(state => state.scene)
   const camera = useThree(state => state.camera)
+  const { tier, forced, steps } = QUALITY
+  const pipeline = useMemo(() => createFramePipeline(gl, scene, camera, steps[0]), [gl, scene, camera, steps])
+  const governor = useMemo(() => createGovernor(forced ? 1 : steps.length), [forced, steps])
+  const step = useRef(-1)
   const frame = useRef(0)
-  const pipeline = useMemo(() => new RenderPipeline(gl, pass(scene, camera, { samples: 4 })), [gl, scene, camera])
-  useEffect(() => () => pipeline.dispose(), [pipeline])
+
+  useEffect(() => () => { step.current = -1; pipeline.dispose() }, [pipeline])
 
   useFrame(() => {
+    // Animals and scenery that turned up since.
     if (frame.current % 30 === 0) markShadows(scene)
-    if (frame.current % SHADOW_INTERVAL === 0) gl.shadowMap.needsUpdate = true
     frame.current += 1
+    const next = governor.frame(performance.now())
+    if (next !== step.current) {
+      step.current = next
+      pipeline.setStep(steps[next])
+      gl.domElement.dataset.quality = `${tier} ${next}`
+    }
+    pipeline.setLook(look)
     pipeline.render()
   }, 1)
   return null

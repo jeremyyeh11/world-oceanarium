@@ -98,8 +98,8 @@ export const TANKS = [
         { sprite: 'whale-shark', species: 'rhincodon-typus', depth: 125, side: 'right' },
       ],
     },
-    // seed varies the surface caustics + background mottle so each tank has a
-    // distinct-but-stable sky/surface signature (see SceneLighting / WaterSurface).
+    // seed moves the surface's ripples, so each tank has a stretch of water of its own
+    // (WaterCeiling.jsx).
     seed: 137,
     species: [
       'amblygaster-sirm',
@@ -151,30 +151,16 @@ export const TANKS = [
       ],
     },
     seed: 953,
-    // Optional per-tank lighting overrides merged over the biome palette — a cheap
-    // way to art-direct a tank's mood beyond the procedural seed variation.
+    // How the reserve is lit is in lightingLooks.js; here are only its card's swatch and whether it
+    // has light shafts.
     // Shallow reef water (Jeremy, 2026-10-18: "the waters should be shallower and maybe the
     // colours are brighter and less foggy", then colour references). The references share a
     // deep, saturated blue that darkens with distance and depth, bright only up by the surface;
     // an all-over bright cyan (dev_4) read flat ("not a big fan of the super bright cyan blue").
-    // Fog is thinner than the open sea (0.032) so the reef reads further off. The value contrast
-    // is in the rock (landscapes.js rockShade).
+    // The value contrast is in the rock (landscapes.js rockShade).
     lighting: {
-      envTop: '#a9daf2',
-      envHorizon: '#2a78b8',
-      envDeep: '#061f3d',
-      fog: '#14588f',
-      hemiSky: '#b6dcf5',
-      // Dark fill from below, so undersides sink into shadow.
-      hemiGround: '#061a2c',
-      key: '#fff0d4',
-      fill: '#1f6aa6',
-      density: 0.016,
-      exposure: 1.06,
-      // Cyan overhead, through blue at the horizon, to deep blue straight down (not black:
-      // Jeremy, "the dark also = more deep blue rather than black"). The resting
-      // view only sees from about 27° above the horizon (0.35 down the gradient) to 15° below it
-      // (0.58), so the cyan reaches well down and the steps sit inside that band.
+      // The selector card's swatch: cyan overhead to deep blue below (not black: Jeremy, "the dark
+      // also = more deep blue rather than black").
       backgroundStops: [
         [0, '#8edbf2'],
         [0.3, '#47bde0'],
@@ -184,17 +170,6 @@ export const TANKS = [
         [0.75, '#0d3876'],
         [1, '#0a2c60'],
       ],
-      // The water's colour by height (utils/heightFog.js; Jeremy: "closer to the sea bed =
-      // darker. closer to surface = more cyan"): distant rock and fish near the sand fade into
-      // deep blue, those up by the surface into cyan, from the sand's mean level to the surface;
-      // and what lies far off by the sand is lit at half strength. The darkness gathers with
-      // distance and the foreground stays lit ("accentuate this darkness in the background and
-      // keep the foreground lighter").
-      heightFog: { low: '#0b3070', high: '#43b6d8', yLow: -24, yHigh: 4.6, strength: 1, seabedLight: 0.5 },
-      backgroundBeamAlpha: 0.1,
-      // The underside of the surface (WaterSurface.jsx), cyan to match the top of the gradient.
-      surfaceColor: '#6cc6e2',
-      surfaceAttenuationColor: '#45a6cc',
       // No light shafts (UnderwaterFX.jsx god rays): Jeremy, 2026-10-18, "idw the fake sun beams".
       godRays: false,
     },
@@ -245,18 +220,8 @@ export const TANKS = [
     seed: 517,
     // Bright, shallow, greener water than The Reefs (Jeremy approved the direction, 2026-10-23):
     // the Sea of Cortez is plankton-rich, so the blue leans to green-turquoise, pale near the
-    // surface and deepening only toward the sand. Light shafts stay on.
+    // surface and deepening only toward the sand. The light is in lightingLooks.js.
     lighting: {
-      envTop: '#c6ece4',
-      envHorizon: '#3c9c98',
-      envDeep: '#14525a',
-      fog: '#4a9e98',
-      hemiSky: '#cdeee6',
-      hemiGround: '#6a8a76',
-      key: '#fff3dc',
-      fill: '#3f8f94',
-      density: 0.013,
-      exposure: 1.1,
       backgroundStops: [
         [0, '#d2f1ea'],
         [0.25, '#8fd6cb'],
@@ -266,10 +231,8 @@ export const TANKS = [
         [0.8, '#1f666c'],
         [1, '#174f58'],
       ],
-      heightFog: { low: '#4a9a94', high: '#9ee0d4', yLow: -28, yHigh: 4.6, strength: 0.8, seabedLight: 1 },
-      backgroundBeamAlpha: 0.18,
-      surfaceColor: '#b2e8dd',
-      surfaceAttenuationColor: '#7ccfc2',
+      // The sun's net on the sand and the rays carries this bay; shafts would veil the school.
+      godRays: false,
     },
     landscape: 'shallows',
     camera: SHALLOWS_VIEW,

@@ -146,7 +146,15 @@ function inReefReach(reach, piece) {
 }
 
 // `coralHosts` also keeps the rocks corals can grow on, whole and grouped by rock (the coral bake).
-export function makeLandscapeChunks(landscape, rocks, { coralHosts = false } = {}) {
+export function makeLandscapeChunks(landscape, rocks, options) {
+  const steps = landscapeChunkSteps(landscape, rocks, options)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+// The same a few milliseconds at a time: yields after each rock and each merge.
+export function* landscapeChunkSteps(landscape, rocks, { coralHosts = false } = {}) {
   const { kit } = landscape
   const camera = new THREE.Vector3(landscape.view?.x ?? 0, landscape.view?.y ?? -3.35, landscape.view?.z ?? 10)
   const pieces = [...landscapePieces(landscape), ...(landscape.rubble ? rubblePieces(landscape) : [])]
@@ -181,12 +189,15 @@ export function makeLandscapeChunks(landscape, rocks, { coralHosts = false } = {
     const key = `${Math.floor(piece.x / kit.chunkWU)}:${Math.floor(piece.z / kit.chunkWU)}`
     if (!chunks.has(key)) chunks.set(key, [])
     chunks.get(key).push(projected)
+    yield
   }
-  const merged = [...chunks].map(([key, parts]) => {
+  const merged = []
+  for (const [key, parts] of chunks) {
     const geometry = mergeGeometries(parts)
     parts.forEach(part => part.dispose())
     geometry.computeBoundingSphere()
-    return { key, geometry }
-  })
+    merged.push({ key, geometry })
+    yield
+  }
   return { chunks: merged, reefSurfaces, coralRocks }
 }

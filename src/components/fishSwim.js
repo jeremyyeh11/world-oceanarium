@@ -1981,8 +1981,16 @@ export function threatLevelAt(position, creature, swim, escapeOut = null) {
     if (schoolId && other.schoolId === schoolId) return
     const threatPair = other.menace * params.wariness
     if (threatPair <= BOID_THREAT_MIN_PAIR || threatPair <= level) return
+    // Most are too far off to matter even at the near end of their path: skip those first, since
+    // every fish asks this about every threat every frame.
+    const reach = threatRadiusToward(other, threatRadius)
+    const furthest = reach + Math.max(other.speed ?? 0, 0) * BOID_THREAT_LOOKAHEAD_SECONDS
+    const dx = position.x - other.position.x
+    const dy = (position.y - other.position.y) * 0.55
+    const dz = position.z - other.position.z
+    if (dx * dx + dy * dy + dz * dz >= furthest * furthest) return
     if (!closestThreatApproach(threatLevelOffset, position, other)) return
-    const proximity = THREE.MathUtils.clamp(1 - threatLevelOffset.length() / threatRadiusToward(other, threatRadius), 0, 1)
+    const proximity = THREE.MathUtils.clamp(1 - threatLevelOffset.length() / reach, 0, 1)
     const candidate = threatPair * proximity * proximity
     if (candidate > level) {
       level = candidate

@@ -179,7 +179,7 @@ here, not from the alpha value.
 
 **`MeshPhysicalMaterial.transmission` — no.** Real refraction, but Three renders the
 scene to a transmission target per frame: effectively a second scene pass, on top of
-a full tank, at capped dpr. It also fights the `onBeforeCompile` injection. Defensible
+a full tank, at capped dpr. Defensible
 only in the Atlas viewport, where there is one hero model and nothing else to render.
 
 **Strands: alpha-test, not blend.** `alphaTest ≈ 0.35`, `transparent: false`,

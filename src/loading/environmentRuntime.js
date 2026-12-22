@@ -1,6 +1,5 @@
 import { createEnvironmentLoader } from './environmentLoader.js'
 import { ENVIRONMENT_MANIFESTS } from './environmentManifest.js'
-import { loadEnvironmentAsset } from './environmentAssetAdapter.js'
 
 function scheduleIdle(work) {
   let cancelled = false
@@ -25,8 +24,12 @@ function scheduleIdle(work) {
   }
 }
 
+// three and its loaders come with the first asset rather than with the page, so the landing gate and
+// the reserve selector show without waiting for them.
+const loadAsset = (...args) => import('./environmentAssetAdapter.js').then(adapter => adapter.loadEnvironmentAsset(...args))
+
 export const environmentLoader = createEnvironmentLoader({
-  environments: ENVIRONMENT_MANIFESTS, loadAsset: loadEnvironmentAsset, scheduleIdle,
+  environments: ENVIRONMENT_MANIFESTS, loadAsset, scheduleIdle,
 })
 
 let quietAfter = 0

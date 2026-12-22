@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
-import { createRequire } from 'node:module'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { BoxGeometry, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
-const require = createRequire(import.meta.url)
+import { fileURLToPath } from 'node:url'
+import { BoxGeometry, DoubleSide, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Vector3 } from 'three'
+import { toNodeMaterial } from '../src/utils/nodeMaterial.js'
 const source = await readFile('src/components/Landscape.jsx', 'utf8')
 const result = await build({
   stdin: { contents: source + '\nexport {mergeKitModels,staghornLods,applyCoralSway,installLodDebug};', resolveDir: fileURLToPath(new URL('../src/components/', import.meta.url)), loader: 'jsx' },
   bundle: true, write: false, platform: 'node', format: 'esm', define: { 'import.meta.hot': 'false' },
   plugins: [{ name: 'landscape-context', setup(b) {
-    b.onResolve({ filter: /^react$|^three-mesh-bvh$|^three(\/.*)?$/ }, args => ({ path: pathToFileURL(require.resolve(args.path)).href, external: true }))
+    b.onResolve({ filter: /^react$|^three-mesh-bvh$|^three(\/.*)?$/ }, args => ({ path: import.meta.resolve(args.path), external: true }))
     b.onResolve({ filter: /@react-three\/fiber|hooks\/useEnvironmentLoading|loading\/environmentRuntime/ }, args => ({ path: args.path, namespace: 'stub' }))
     b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: args.path.includes('environmentRuntime') ? 'export const environmentLoader={onRetire:()=>()=>{}}' : args.path.includes('useEnvironmentLoading') ? 'export const useEnvironmentGLTF=()=>{},useEnvironmentTextures=()=>{},useEnvironmentJSON=()=>{}' : 'export const useFrame=()=>{}' }))
   } }],
@@ -23,7 +22,8 @@ const chunks = mergeKitModels(items, kit, meshes, { x: 0, y: 0, z: 0 }, item => 
 assert.equal(chunks.length, 1, 'mixed tiers remain one draw chunk')
 assert.deepEqual([...new Set(chunks[0].geometry.attributes.debugLodLevel.array)], [0, 1, 2])
 const material = new MeshStandardMaterial()
-const [bommie] = staghornLods([{ model: 0, site: 'one', base: new Vector3(), matrix: new Matrix4() }], kit, meshes, [material])
+const finish = steps => { let step = steps.next(); while (!step.done) step = steps.next(); return step.value }
+const [bommie] = finish(staghornLods([{ model: 0, site: 'one', base: new Vector3(), matrix: new Matrix4() }], kit, meshes, [material]))
 assert.equal(bommie.lod.levels.length, 4)
 assert.equal(bommie.near.children[0].geometry, bommie.lo[0])
 assert.equal(bommie.near.children[0].geometry.attributes.debugLodLevel.getX(0), 1, 'near starts on real low, not fake LOD0')
@@ -37,24 +37,28 @@ bommie.near.children[0].geometry = bommie.lo[0]
 assert.equal(bommie.near.children[0].geometry.attributes.debugLodLevel.getX(0), 1, 'retiring high returns to actual low colour')
 for (const geometry of [...Object.values(meshes), ...chunks.map(c => c.geometry), ...bommie.geometries, high]) geometry.dispose()
 material.dispose()
-// The merged release's single-level sea fan keeps its authored sway while the main-branch
-// debug view supplies its diagnostic colour; exiting debug restores the original hooks.
-const fanMaterial = new MeshStandardMaterial()
-applyCoralSway(fanMaterial, { period: 7, bend: 0.06, flutter: 0.25 })
-const authoredCompile = fanMaterial.onBeforeCompile
-const authoredKey = fanMaterial.customProgramCacheKey
+// The merged release's single-level sea fan keeps its authored sway and cut-out edges while the
+// debug view supplies its diagnostic colour; exiting debug restores the original output exactly.
+const loadedFan = new MeshStandardMaterial({ alphaTest: 0.4, side: DoubleSide })
+const fanMaterial = applyCoralSway(loadedFan, { period: 7, bend: 0.06, flutter: 0.25 })
+assert.ok(fanMaterial.isNodeMaterial, 'a loaded coral material becomes a node material')
+assert.equal(fanMaterial.alphaTest, 0.4, 'the lattice keeps its alpha cut-out')
+assert.equal(applyCoralSway(fanMaterial, { period: 7, bend: 0.06, flutter: 0.25 }), fanMaterial, 'a node material is changed in place')
+const { positionNode, normalNode } = fanMaterial
+const attributes = new Set()
+positionNode.traverse(node => { if (node.isNode && node.getAttributeName) attributes.add(node.getAttributeName()) })
+assert.ok(attributes.has('aSway') && attributes.has('aSwayFlex'), 'the sway reads its baked attributes')
+assert.ok(normalNode?.isNode, 'both faces of a fan are lit alike')
 const restoreFan = installLodDebug(fanMaterial, 4)
-const shader = {
-  uniforms: {},
-  vertexShader: '#include <common>\n#include <begin_vertex>',
-  fragmentShader: '#include <common>\n#include <normal_fragment_begin>\n#include <dithering_fragment>',
-}
-fanMaterial.onBeforeCompile(shader)
-assert.ok(shader.uniforms.uSwayTime, 'debug colouring retains the sway clock')
-assert.match(shader.vertexShader, /transformed \+= aSway/)
-assert.match(shader.fragmentShader, /float debugLevel = 4\.0/)
+assert.ok(fanMaterial.outputNode?.isNode)
+assert.equal(fanMaterial.positionNode, positionNode, 'debug colouring retains the sway')
 restoreFan()
-assert.equal(fanMaterial.onBeforeCompile, authoredCompile)
-assert.equal(fanMaterial.customProgramCacheKey, authoredKey)
+assert.equal(fanMaterial.outputNode, null)
+assert.equal(fanMaterial.positionNode, positionNode)
 fanMaterial.dispose()
+loadedFan.dispose()
+// Settings that three keeps behind accessors survive the change to a node material.
+const glassy = toNodeMaterial(new MeshPhysicalMaterial({ alphaTest: 0.3, clearcoat: 0.6, transmission: 0.2, sheen: 0.4 }))
+assert.ok(glassy.isMeshPhysicalNodeMaterial)
+assert.deepEqual([glassy.alphaTest, glassy.clearcoat, glassy.transmission, glassy.sheen], [0.3, 0.6, 0.2, 0.4])
 console.log('actual Landscape chunk/table/staghorn LOD tags: mixed draw merging, near low/high/low, far/min passed')

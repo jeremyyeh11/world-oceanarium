@@ -122,7 +122,7 @@ bend rather than lagging it. The `flex²` on the turn term keeps steering bias i
 tail where it belongs.
 
 A remora clamped to a host adds a second bend, up and down this time: its rear body
-curves toward its own up (the disc side, facing the host) by `uProceduralHug` at the
+curves toward its own up (the disc side, facing the host) by the `hug` value at the
 tail, easing in from `RIDE_BEND_START` (30% back) as a square. The ride system sets it
 per rider from the skin fit (`rideAnchorFit` in `fishSwim.js`); every other fish leaves
 it at 0. Normals are corrected for it the same way.

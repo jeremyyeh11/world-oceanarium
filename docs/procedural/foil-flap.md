@@ -10,8 +10,8 @@ Read [README.md](README.md) first for the rules shared by every type.
 > Jeremy approved this type for the East Pacific green turtle (`chelonia-mydas`) on
 > 2026-10-31. Built in `v0.50.0-dev_2` on a generated stand-in (698 vertices, 1 m shell,
 > since removed); his female model replaced it in `dev_3`, joined and painted by
-> `scripts/paint-foil-flap-masks.py` (see [species-preparation.md](../species-preparation.md)). Code: `foilFlap()` GLSL and
-> `foilFlapRig()` in `src/components/Fish.jsx`; the stroke-group and glide clock in
+> `scripts/paint-foil-flap-masks.py` (see [species-preparation.md](../species-preparation.md)). Code: the `foil-flap-vertex` nodes in
+> `src/utils/fishMotionNodes.js` and `foilFlapRig()` in `src/components/fishMotionRig.js`; the stroke-group and glide clock in
 > `src/utils/foilFlap.js`, shared by the tank and the Atlas specimen; tests in
 > `tests/foilFlap.test.mjs`. In `dev_4`, the tank owns the clock and uses it for both the
 > visible pose and downstroke thrust; surfacing lives in `src/components/turtleSurfacing.js`.

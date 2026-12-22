@@ -91,7 +91,7 @@ export const TANKS = [
     biome: 'ocean',
     depthZone: 'epipelagic',
     seed: 953,
-    lighting: { exposure: 0.97, backgroundBeamAlpha: 0.1, density: 0.016 }, // optional palette overrides
+    lighting: { godRays: false }, // optional overrides; the look itself is in lightingLooks.js
     landscape: 'reefs',        // optional fixed seabed + rocks (src/data/landscapes.js)
     species: ['mola-alexandrini'],
   },
@@ -110,8 +110,9 @@ Tank fields:
 - `seed` — a number giving the tank a distinct-but-stable **visual signature** (see
   "Visual signature" below).
 - `lighting` — optional palette overrides (any key from a `PALETTES` entry in
-  `SceneLighting.jsx`, e.g. `exposure`, `backgroundBeamAlpha`, `fog`, `density`)
-  merged over the biome palette to art-direct the tank's mood.
+  `SceneLighting.jsx`), plus `backgroundStops` for the selector card's swatch and
+  `godRays: false` to leave out the light shafts. The tank's look is in
+  `src/data/lightingLooks.js`.
 - `species` — the explicit cast, by species id.
 
 The membership model is **hybrid**: tanks list species explicitly (deliberate
@@ -180,7 +181,7 @@ While the tank selector or the loading screen covers it, the last tank viewed st
 mounted underneath, hidden (`TankView` `hidden`: window listeners off, follow released,
 viewport invisible) and, once its first frame has rendered, paused (`paused`: canvas
 `frameloop="never"`). Nothing renders or simulates, so its fish do not move; picking it
-again resumes it with no loader. It stays mounted only so the WebGL context survives:
+again resumes it with no loader. It stays mounted only so the renderer survives:
 unmounting the canvas recompiled every shader and re-uploaded every texture on each
 visit. Picking a different tank swaps the scene inside that same canvas once the new
 tank's files are in (docs/environment-loading.md).
@@ -213,8 +214,8 @@ Files touched by this system:
 - `src/components/Fish.jsx` — hydrates and continuously mirrors each creature's runtime snapshot
 - `src/components/fishRuntimeStore.js` — get-or-create snapshot store + live-id pruning
 - `src/components/TankView.jsx` — accepts `tank`, shows its name/description, threads seed + lighting to the scene
-- `src/components/SceneLighting.jsx` — background/env painting; seeds the mottle RNG and merges `lighting` overrides
-- `src/components/WaterSurface.jsx` — surface caustic shader; `uSeed` uniform offsets the noise domain per tank
+- `src/components/SceneLighting.jsx` — the sun, the painted environment and the water; merges `lighting` overrides (`docs/lighting.md`)
+- `src/components/WaterCeiling.jsx` — the water surface from below; `seed` picks the tank's own stretch of ripples
 - `src/App.jsx` — `activeTankId` state, tank→biome resolution, switcher + description, and snapshot pruning after creature-data refresh
 - `src/index.css` — `.tank-switcher-dock` / `.tank-switcher` / `.tank-switch-button` styles (bottom-center)
 
@@ -223,14 +224,11 @@ Files touched by this system:
 Switching tanks should look different, not just swap the fish. Two mechanisms, both
 driven by tank fields:
 
-- **`seed`** (scalable, zero art) — feeds a seeded PRNG for the background light
-  mottling (`SceneLighting.jsx`) and a `uSeed` uniform that offsets the surface
-  caustic noise domain (`WaterSurface.jsx`). Same palette, but a genuinely different
-  stretch of water — so every tank is distinct and stable without hand-authoring.
-- **`lighting`** (deliberate art direction) — optional palette overrides merged over
-  the biome palette. Use for a real mood shift: The Reefs lowers `exposure` and softens
-  `backgroundBeamAlpha` to read calmer and dimmer than The Open Sea, and thins the fog
-  (`density`) so its rocks read as clear reef water.
+- **`seed`** (scalable, zero art) — picks the tank's own stretch of surface ripples
+  (`WaterCeiling.jsx`), so every tank is distinct and stable without hand-authoring.
+- **look** (deliberate art direction) — the tank's entry in `src/data/lightingLooks.js`:
+  sun, water colours, haze, contact shade and finish (`docs/lighting.md`). It is merged
+  over the biome palette and the tank's own `lighting`.
 - **`camera`** (optional) — resting-camera overrides for the tank (any of `fov`, `y`, `z`,
   `lookY` from `DEFAULT_CAMERA_SETTINGS` in `Camera.jsx`). The Reefs uses `REEFS_VIEW` from
   `src/data/landscapes.js`, so its rock detail levels measure from the same viewpoint.

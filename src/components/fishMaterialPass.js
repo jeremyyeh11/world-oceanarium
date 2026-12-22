@@ -1,6 +1,9 @@
-// Cache the meshes targeted by the old per-frame traversal, not a stale snapshot of
-// their materials. FishModel replaces materials after mounting and debug changes;
-// reading each cached mesh's current material also preserves in-place array edits.
+import { setFishOpacity } from './fishMaterials.js'
+
+// Fades a fish each frame. Caches its meshes, not their materials: a model arrives after its fish
+// mounts, and debug views and fading swap materials on the same mesh.
+// Models wear shared materials and take their opacity per mesh (fishMaterials.js); the simple
+// stand-in shapes own their materials, which are written directly.
 export function createFishMaterialPass() {
   let root = null
   let dirty = true
@@ -24,19 +27,18 @@ export function createFishMaterialPass() {
     node.addEventListener('childremoved', invalidate)
     if (node.isMesh) meshes.push(node)
   }
-  const apply = (material, opacity, envMapIntensity) => {
+  const apply = (material, opacity) => {
     if (!material) return
     const alphaBlend = material.userData.alphaBlend === true
     material.transparent = alphaBlend || opacity < 0.999
     material.opacity = opacity
     if ('depthWrite' in material) material.depthWrite = !alphaBlend && opacity >= 0.999
-    if ('envMapIntensity' in material) material.envMapIntensity = envMapIntensity
   }
 
   return {
     invalidate,
     dispose,
-    update(nextRoot, opacity, envMapIntensity) {
+    update(nextRoot, opacity) {
       if (root !== nextRoot || dirty) {
         dispose()
         root = nextRoot
@@ -48,11 +50,15 @@ export function createFishMaterialPass() {
       for (let i = 0; i < meshes.length; i += 1) {
         const mesh = meshes[i]
         if (mesh.userData?.interactionProxy) continue
+        if (mesh.userData?.fishEntries) {
+          setFishOpacity(mesh, opacity)
+          continue
+        }
         const material = mesh.material
         if (Array.isArray(material)) {
-          for (let j = 0; j < material.length; j += 1) apply(material[j], opacity, envMapIntensity)
+          for (let j = 0; j < material.length; j += 1) apply(material[j], opacity)
         } else {
-          apply(material, opacity, envMapIntensity)
+          apply(material, opacity)
         }
       }
     },

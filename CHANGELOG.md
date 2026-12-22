@@ -18,9 +18,25 @@ Contract, settings and measurements: `docs/lighting.md`.
 - All three reserves gain a shadow-casting sun, ambient occlusion and a new underwater surface with
   a sky window, a mirrored rim and moving ripples.
 - Removed the two full-screen CSS tints that darkened the lower part of every reserve.
-- The Open Sea gains height fog. Reflections use a per-reserve sky-to-deep gradient.
-- Phones and tablets use a smaller shadow map, redrawn less often, and fewer occlusion samples.
-- `?lighting=classic` shows the previous look for comparison during review.
+- Water is one medium in every reserve: red light goes first, it darkens toward the sea bed and with
+  distance, and far rocks melt into it. The painted fish light pools are gone; caustics come from the sun.
+- The surface mirrors the reef and larger animals on desktop. The fake sun beams are gone from The Reefs
+  and The Shallows.
+- Phones and tablets use a smaller shadow map and lighter contact shade, and every device steps the
+  quality down by itself when frames run long.
+
+### Rendering
+
+- Every 3D view runs on three's `WebGPURenderer`, with its WebGL 2 backend where WebGPU is missing. Fish,
+  corals, seagrass, water, bubbles and effects are rewritten as TSL, one version for both.
+- Fish of a species share materials, and larger groups are drawn in one go. Shaders are built in the
+  background while the loading screen shows.
+- The landing screen no longer waits for the 3D code.
+
+### Fixes
+
+- Picking a reserve at the moment it finished loading could leave the selector stuck with every card
+  disabled.
 
 ## v0.50.3 — The Reefs opens faster
 

@@ -9,15 +9,14 @@ export default function PerformanceDiagnostics({ onSample }) {
   useEffect(() => {
     const frame = createFrameMeter()
     meter.current = frame
-    const gpu = createGpuTimer(gl.getContext())
+    const gpu = createGpuTimer(gl)
     const autoReset = gl.info.autoReset
-    // Aggregate all renderer passes in the canvas frame, including transmission/reflections.
+    // Aggregate all renderer passes in the canvas frame: shadows, reflections, the scene, the effects.
     gl.info.autoReset = false
     let nextQuery = 0
     const before = addEffect(() => {
       frame.begin()
       gl.info.reset()
-      gpu.poll()
       if (performance.now() >= nextQuery) { gpu.begin(); nextQuery = performance.now() + 500 }
     })
     const after = addAfterEffect(() => {
@@ -26,7 +25,7 @@ export default function PerformanceDiagnostics({ onSample }) {
       if (!sample) return
       onSample({ ...sample, gpuMs: gpu.poll(),
         heapMB: Number.isFinite(performance.memory?.usedJSHeapSize) ? performance.memory.usedJSHeapSize / 1048576 : null,
-        calls: gl.info.render.calls, triangles: gl.info.render.triangles,
+        calls: gl.info.render.drawCalls, triangles: gl.info.render.triangles,
         geometries: gl.info.memory.geometries, textures: gl.info.memory.textures, dpr: gl.getPixelRatio(),
       })
     })

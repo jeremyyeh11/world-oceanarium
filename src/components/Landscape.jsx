@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { useFrame } from '@react-three/fiber'
 import { useEnvironmentGLTF as useGLTF, useEnvironmentJSON as useJSON, useEnvironmentTextures as useTexture } from '../hooks/useEnvironmentLoading'
 import { environmentLoader } from '../loading/environmentRuntime'
@@ -10,49 +11,19 @@ import { brainCoralsOf, landscapeForTank } from '../data/landscapes'
 import { TANKS } from '../data/species'
 import { clearCoralSurfaces, clearReefSurfaces, setCoralSurfaces, setReefSurfaces } from './reefSites'
 import { clearExtraObstacles, setExtraObstacles } from './rockObstacles'
-import { makeLandscapeChunks } from './landscapeRocks'
+import { landscapeChunkSteps } from './landscapeRocks'
 import { kitModels, meshesByName } from './coralKits'
 import { decodeCorals } from './bakedCorals'
-import { applyCaustics, causticsCacheKey } from '../utils/caustics'
 import { addSwayAttributes, applyCoralSway, useSwayClock } from '../utils/coralSway'
 import { installLodDebug, tagLodGeometry } from '../utils/lodDebug'
+import { toNodeMaterial } from '../utils/nodeMaterial'
+import { makeRockMaterial } from './sceneryMaterials'
 
 // Rocks for a tank landscape (src/data/landscapes.js), kitbashed from the landscape's kit of
 // modelled rocks. Every piece and rubble chunk is transformed, given fresh UVs and baked into
 // a few chunk meshes (one draw call each, culled when off screen).
 
 const scratchA = new THREE.Vector3()
-
-// Painted light and shadow on the rock (a landscape's `rockShade`): the scene lights alone leave the
-// limestone one even mid value, where a reef under sun reads as dark rock with sunlit tops.
-// Darkens the whole rock by `tone`, its downward faces toward `underside` and its upward ones
-// up to `top`, and its lower reaches toward `low` (from `lowY` up to `highY`, world y). The
-// baked chunks are in world space, so the vertex normal and position are already world ones.
-// `shade.warm` tints the upward faces near the surface warmer (sunlight, and a stand-in for
-// the colour corals will bring): by up to `strength` toward `color`, from `yLow` to `yHigh`.
-// `caustics` (utils/caustics.js) adds the sunlight net on top.
-function applyRockShade(material, shade, caustics) {
-  if (!shade && !caustics) return
-  const warm = shade?.warm
-  material.onBeforeCompile = (shader) => {
-    if (shade) {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying float vRockUp;\nvarying float vRockY;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRockUp = normal.y;\nvRockY = position.y;')
-      const warmGlsl = warm ? `
-        float rockWarm = smoothstep(0.3, 0.9, vRockUp) * smoothstep(${warm.yLow.toFixed(2)}, ${warm.yHigh.toFixed(2)}, vRockY) * ${warm.strength.toFixed(3)};
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(${warm.color.map(c => c.toFixed(3)).join(', ')}), rockWarm);` : ''
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vRockUp;\nvarying float vRockY;')
-        .replace('#include <map_fragment>', `#include <map_fragment>
-        float rockFacing = mix(${shade.underside.toFixed(3)}, ${shade.top.toFixed(3)}, smoothstep(-0.5, 0.8, vRockUp));
-        float rockHeight = mix(${shade.low.toFixed(3)}, 1.0, smoothstep(${shade.lowY.toFixed(2)}, ${shade.highY.toFixed(2)}, vRockY));
-        diffuseColor.rgb *= ${shade.tone.toFixed(3)} * rockFacing * rockHeight;${warmGlsl}`)
-    }
-    applyCaustics(shader, caustics)
-  }
-  material.customProgramCacheKey = () => `rock-shade:${JSON.stringify(shade)}|${causticsCacheKey(caustics)}`
-}
 
 function useLodDebugMaterials(materials, enabled) {
   useLayoutEffect(() => {
@@ -169,8 +140,9 @@ function* thicketReefSurfaces(landscape, colonies, meshes, kit) {
 }
 
 // A coral kit's meshes by name and one material per kit model (its baked colour and normal
-// maps), shaded like the rock; two-sided when the kit says so (`doubleSided`).
-function useCoralKit(kit, caustics, debugLodView) {
+// maps), two-sided when the kit says so (`doubleSided`). No nodes of their own: the renderer then
+// skips a still mesh's own uniforms every frame.
+function useCoralKit(kit, debugLodView) {
   const gltf = useGLTF(kit.path)
   const maps = useTexture(kit.models.flatMap(model => [model.color, model.normal]))
   const meshes = useMemo(() => meshesByName(gltf.scene), [gltf])
@@ -183,22 +155,20 @@ function useCoralKit(kit, caustics, debugLodView) {
       texture.needsUpdate = true
     }
     color.colorSpace = THREE.SRGBColorSpace
-    const coralMaterial = new THREE.MeshStandardMaterial({
-      map: color, normalMap: normal, roughness: 0.95, metalness: 0, envMapIntensity: 0.35,
+    return new MeshStandardNodeMaterial({
+      map: color, normalMap: normal, roughness: 0.85, metalness: 0, envMapIntensity: 0.35,
       side: kit.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
     })
-    applyRockShade(coralMaterial, null, caustics)
-    return coralMaterial
-  }), [kit, maps, caustics])
+  }), [kit, maps])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
   useLodDebugMaterials(materials, debugLodView)
   return { meshes, materials }
 }
 
-// Runs a generator (thicketReefSurfaces) in slices of about PREPARATION_SLICE_MS per frame, so it
-// never freezes the tank, and keeps its result for the session in `cache`, by landscape. start()
-// makes the generator; it is rerun when `inputs` change.
-function useSlicedPreparation(cache, landscape, start, inputs, environmentId) {
+// Runs a generator (landscapeChunkSteps, staghornLods, thicketReefSurfaces) in slices of about
+// PREPARATION_SLICE_MS per frame, so it never freezes the tank, and keeps its result in `cache`, by
+// landscape. start() makes the generator; it is rerun when `inputs` change.
+function useSlicedPreparation(cache, landscape, start, inputs, environmentId, label = 'landscape-surfaces') {
   const [placed, setPlaced] = useState(() => cache.get(landscape) ?? null)
   const finish = useRef(null)
   useLayoutEffect(() => {
@@ -207,7 +177,7 @@ function useSlicedPreparation(cache, landscape, start, inputs, environmentId) {
       setPlaced(cached)
       return undefined
     }
-    const complete = environmentLoader.beginPreparation(environmentId, 'landscape-surfaces')
+    const complete = environmentLoader.beginPreparation(environmentId, label)
     finish.current = complete
     const stop = runSlicedPreparation(start, {
       sliceMs: PREPARATION_SLICE_MS,
@@ -223,7 +193,7 @@ function useSlicedPreparation(cache, landscape, start, inputs, environmentId) {
     return () => { stop(); complete(); if (finish.current === complete) finish.current = null }
   // start() is a fresh closure every render; `inputs` are what it reads.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cache, landscape, environmentId, ...inputs])
+  }, [cache, landscape, environmentId, label, ...inputs])
   useLayoutEffect(() => {
     if (placed) { finish.current?.(); finish.current = null }
   }, [placed])
@@ -266,13 +236,15 @@ function mergeKitModels(placed, kit, meshes, view, centreOf) {
 // resting view only sees far off. The close-up level starts as the _lo meshes and gets the _hi
 // ones only while the camera is near (StaghornBommie): _hi for every bommie would hold about a
 // million triangles, and _lo up close showed flattened, pointed branches (Jeremy, 2026-10-20).
-function staghornLods(colonies, kit, meshes, materials) {
+// A generator: it yields after each merge (useSlicedPreparation).
+function* staghornLods(colonies, kit, meshes, materials) {
   const bySite = new Map()
   for (const colony of colonies) {
     if (!bySite.has(colony.site)) bySite.set(colony.site, [])
     bySite.get(colony.site).push(colony)
   }
-  return [...bySite].map(([site, list]) => {
+  const bommies = []
+  for (const [site, list] of bySite) {
     const centre = new THREE.Vector3()
     list.forEach(colony => centre.add(colony.base))
     centre.divideScalar(list.length)
@@ -294,9 +266,14 @@ function staghornLods(colonies, kit, meshes, materials) {
     }
     const lod = new THREE.LOD()
     lod.position.copy(centre)
-    const lo = models.map(([model, group]) => merge('lo', model, group))
-    const far = models.map(([model, group]) => merge('far', model, group))
-    const least = models.map(([model, group]) => merge('min', model, group))
+    const [lo, far, least] = [[], [], []]
+    for (const [model, group] of models) {
+      lo.push(merge('lo', model, group))
+      yield
+      far.push(merge('far', model, group))
+      least.push(merge('min', model, group))
+      yield
+    }
     const near = new THREE.Group()
     const mid = new THREE.Group()
     const distant = new THREE.Group()
@@ -311,8 +288,9 @@ function staghornLods(colonies, kit, meshes, materials) {
     lod.addLevel(mid, kit.hiDetailDistance)
     lod.addLevel(distant, kit.loDetailDistance)
     lod.addLevel(back, kit.farDetailDistance)
-    return { key: site, lod, near, lo, models, merge, geometries: [...lo, ...far, ...least] }
-  })
+    bommies.push({ key: site, lod, near, lo, models, merge, geometries: [...lo, ...far, ...least] })
+  }
+  return bommies
 }
 
 // Swaps a bommie's close-up level to the _hi meshes while the live camera is within
@@ -396,7 +374,7 @@ function Corals({ landscape, environmentId, debugLodView }) {
 // the resting camera. The plates join the fish's rock obstacles.
 function TableCorals({ landscape, corals, debugLodView }) {
   const { kit } = landscape.corals
-  const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
+  const { meshes, materials } = useCoralKit(kit, debugLodView)
 
   const { merged, obstacles } = useMemo(() => {
     return {
@@ -456,7 +434,7 @@ function moundReefSurfaces(landscape, mounds, meshes, kit) {
 // them, clear of them.
 function BrainCorals({ landscape, mounds, debugLodView }) {
   const { kit } = landscape.brainCorals
-  const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
+  const { meshes, materials } = useCoralKit(kit, debugLodView)
 
   const { merged, obstacles } = useMemo(() => {
     return {
@@ -541,7 +519,7 @@ function bushReefSurfaces(landscape, bushes, meshes, kit) {
 // surfaces (a `thicket`). The staghorn (landscape.staghorn) is placed after them, clear of them.
 function CauliflowerCorals({ landscape, bushes, debugLodView }) {
   const { kit } = landscape.cauliflowerCorals
-  const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
+  const { meshes, materials } = useCoralKit(kit, debugLodView)
 
   const { merged, obstacles } = useMemo(() => {
     return {
@@ -604,7 +582,7 @@ function toadstoolReefSurfaces(landscape, toadstools, models) {
 // (landscape.giantClams), then the staghorn (landscape.staghorn), are placed after them, clear of them.
 function LeatherCorals({ landscape, toadstools, debugLodView }) {
   const { kit, sway } = landscape.leatherCorals
-  const { models, materials } = useSwayKit(kit, sway, landscape.caustics, debugLodView, { prefix: 'leather', doubleSided: false })
+  const { models, materials } = useSwayKit(kit, sway, debugLodView, { prefix: 'leather', doubleSided: false })
   useSwayClock()
 
   const { merged, obstacles } = useMemo(() => {
@@ -654,27 +632,24 @@ function LeatherCorals({ landscape, toadstools, debugLodView }) {
 
 // A photo kit (built by scripts/build-giant-clam-kit.py): each model (`prefix` 0, 1, ...: clam0)
 // in model metres with its rest point at the origin, as its parts (one per material: a clam's
-// mantle and shell photos) and one shared list of materials, the GLB's own, opaque and one-sided,
-// with the landscape's caustics like the rock. The material named `sway.part` (a clam's mantle)
+// mantle and shell photos) and one shared list of materials, the GLB's own, opaque and one-sided. The material named `sway.part` (a clam's mantle)
 // sways (utils/coralSway.js); the rest stay still. Each part keeps its material's name (`name`).
-function useStaticKit(kit, caustics, debugLodView, prefix, sway = null) {
+function useStaticKit(kit, debugLodView, prefix, sway = null) {
   const gltf = useGLTF(kit.path)
   const { models, materials } = useMemo(() => {
     const { models, sources } = kitModels(gltf.scene, prefix)
     const materials = sources.map(source => {
-      const material = source.clone()
+      const material = toNodeMaterial(source)
       material.side = THREE.FrontSide
       material.transparent = false
       material.depthWrite = true
       material.roughness = 0.9
       material.metalness = 0
       material.envMapIntensity = 0.35
-      if (sway && source.name === sway.part) applyCoralSway(material, sway, caustics)
-      else applyRockShade(material, null, caustics)
-      return material
+      return sway && source.name === sway.part ? applyCoralSway(material, sway) : material
     })
     return { models, materials }
-  }, [gltf, caustics, prefix, sway])
+  }, [gltf, prefix, sway])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
   useLodDebugMaterials(materials, debugLodView)
   return { models, materials }
@@ -687,7 +662,7 @@ function useStaticKit(kit, caustics, debugLodView, prefix, sway = null) {
 // The staghorn (landscape.staghorn) is placed after them, clear of them.
 function GiantClams({ landscape, clams, debugLodView }) {
   const { kit, sway } = landscape.giantClams
-  const { models, materials } = useStaticKit(kit, landscape.caustics, debugLodView, 'clam', sway)
+  const { models, materials } = useStaticKit(kit, debugLodView, 'clam', sway)
   useSwayClock()
 
   const { merged, obstacles } = useMemo(() => {
@@ -743,21 +718,18 @@ function GiantClams({ landscape, clams, debugLodView }) {
 // fish's rock obstacles.
 function Staghorn({ landscape, colonies, environmentId, debugLodView }) {
   const { kit } = landscape.staghorn
-  const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
+  const { meshes, materials } = useCoralKit(kit, debugLodView)
 
-  const { bommies, obstacles } = useMemo(() => {
-    return {
-      bommies: staghornLods(colonies, kit, meshes, materials),
-      obstacles: colonies.map(colony => colony.obstacle),
-    }
-  }, [kit, meshes, materials, colonies])
-
+  const obstacles = useMemo(() => colonies.map(colony => colony.obstacle), [colonies])
   useExtraObstacles(obstacles)
-  useEffect(() => () => bommies.forEach(bommie => bommie.geometries.forEach(geometry => geometry.dispose())), [bommies])
+  // The LODs hold this mount's materials, so they are not kept beyond it.
+  const [built] = useState(() => new Map())
+  const bommies = useSlicedPreparation(built, landscape, () => staghornLods(colonies, kit, meshes, materials), [kit, meshes, materials, colonies], environmentId, 'landscape-corals')
+  useEffect(() => () => bommies?.forEach(bommie => bommie.geometries.forEach(geometry => geometry.dispose())), [bommies])
 
   return (
     <>
-      {bommies.map(bommie => <StaghornBommie key={bommie.key} bommie={bommie} kit={kit} />)}
+      {bommies?.map(bommie => <StaghornBommie key={bommie.key} bommie={bommie} kit={kit} />)}
       <ThicketReefSurfaces landscape={landscape} colonies={colonies} meshes={meshes} kit={kit} environmentId={environmentId} />
     </>
   )
@@ -782,24 +754,25 @@ function ThicketReefSurfaces({ landscape, colonies, meshes, kit, environmentId }
 // materials. The GLB's own materials, swaying (utils/coralSway.js), two-sided for a fan's single
 // sheet (`doubleSided`), and a masked one smoothed at its cut edges by alpha to coverage (the
 // canvas is antialiased), so thin branches fade instead of flickering when the fan is far off.
-function useSwayKit(kit, sway, caustics, debugLodView, { prefix = 'fan', doubleSided = true } = {}) {
+function useSwayKit(kit, sway, debugLodView, { prefix = 'fan', doubleSided = true } = {}) {
   const gltf = useGLTF(kit.path)
   const { models, materials } = useMemo(() => {
     const { models, sources } = kitModels(gltf.scene, prefix)
     const materials = sources.map(source => {
-      const material = source.clone()
+      const material = toNodeMaterial(source)
       material.side = doubleSided ? THREE.DoubleSide : THREE.FrontSide
       material.transparent = false
       material.depthWrite = true
       material.alphaToCoverage = material.alphaTest > 0
+      // Lit through from either side (applyCoralSway), a lattice would bleach under the full sun.
+      if (material.alphaTest > 0) material.color.multiplyScalar(0.8)
       material.roughness = 0.9
       material.metalness = 0
       material.envMapIntensity = 0.35
-      applyCoralSway(material, sway, caustics)
-      return material
+      return applyCoralSway(material, sway)
     })
     return { models, materials }
-  }, [gltf, sway, caustics, prefix, doubleSided])
+  }, [gltf, sway, prefix, doubleSided])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
   // Swaying corals have one source detail level. Preserve their sway shader when toggling the
   // existing all-GLB diagnostic view, and restore it when debug colouring is turned off.
@@ -862,7 +835,7 @@ function fanReefSurfaces(landscape, fans, models) {
 // rays. The brain corals and the staghorn are placed after them, clear of them (AfterFans).
 function SeaFans({ landscape, fans, debugLodView }) {
   const { kit, sway } = landscape.seaFans
-  const { models, materials } = useSwayKit(kit, sway, landscape.caustics, debugLodView)
+  const { models, materials } = useSwayKit(kit, sway, debugLodView)
   useSwayClock()
 
   const { merged, obstacles } = useMemo(() => {
@@ -904,21 +877,12 @@ function SeaFans({ landscape, fans, debugLodView }) {
   )
 }
 
-// Built rocks per landscape, kept for the session. React renders a tank several times before
-// it commits: on a tank switch, while the new tank's models are still loading, each one that
-// suspends makes React throw the uncommitted render away and render it again once it arrives.
-// The Reefs took five passes (2026-10-19, production build) and each rebuilt every rock, 200 to
-// 400 ms on the main thread, about 1.3 s wasted per visit. The layout is deterministic, so it is
-// built once per landscape and loaded kit and reused by every later pass and every return visit.
+// Built rocks per landscape, kept for the session: about 0.3 s of merging on a desktop and seconds
+// on a phone, so it is sliced, and reused by every return visit until the landscape is retired
+// (below). Built after the commit, never while rendering: React renders a tank several times as its
+// models arrive and throws all but the last away.
 const BUILT_LANDSCAPES = new WeakMap()
-
-function builtLandscape(landscape, gltf, rocks) {
-  const built = BUILT_LANDSCAPES.get(landscape)
-  if (built?.gltf === gltf) return built.result
-  const result = makeLandscapeChunks(landscape, rocks)
-  BUILT_LANDSCAPES.set(landscape, { gltf, result })
-  return result
-}
+const NO_CHUNKS = []
 
 export default function Landscape({ landscape, environmentId, debugLodView = false }) {
   const { kit } = landscape
@@ -934,24 +898,21 @@ export default function Landscape({ landscape, environmentId, debugLodView = fal
       texture.needsUpdate = true
     }
     textures.color.colorSpace = THREE.SRGBColorSpace
-    // Roughness is read from the green channel; the greyscale map has it in all three.
-    const rockMaterial = new THREE.MeshStandardMaterial({
-      map: textures.color, normalMap: textures.normal, roughnessMap: textures.roughness,
-      roughness: 1, metalness: 0, envMapIntensity: 0.35,
-    })
-    applyRockShade(rockMaterial, landscape.rockShade, landscape.caustics)
-    return rockMaterial
-  }, [textures, landscape.rockShade, landscape.caustics])
+    return makeRockMaterial(textures, landscape.rockShade)
+  }, [textures, landscape.rockShade])
   const debugMaterials = useMemo(() => [material], [material])
   useLodDebugMaterials(debugMaterials, debugLodView)
-  const { chunks, reefSurfaces } = useMemo(() => builtLandscape(landscape, gltf, rocks), [landscape, gltf, rocks])
+  const built = useSlicedPreparation(BUILT_LANDSCAPES, landscape, () => landscapeChunkSteps(landscape, rocks), [rocks], environmentId, 'landscape-rocks')
+  const chunks = built?.chunks ?? NO_CHUNKS
+  const reefSurfaces = built?.reefSurfaces
 
   // Built imperatively, so R3F won't dispose them; free their GPU copies when the tank
-  // unmounts. The chunks stay cached (builtLandscape): three uploads them again on a return visit.
+  // unmounts. The chunks stay cached (BUILT_LANDSCAPES): three uploads them again on a return visit.
   useEffect(() => () => material.dispose(), [material])
   useEffect(() => () => chunks.forEach(chunk => chunk.geometry.dispose()), [chunks])
   // Reef fish raycast the rocks they can reach (reefSites.js) for as long as the tank is up.
   useLayoutEffect(() => {
+    if (!reefSurfaces) return undefined
     const owner = setReefSurfaces(reefSurfaces, landscape.view)
     return () => clearReefSurfaces(owner)
   }, [reefSurfaces, landscape.view])
@@ -981,8 +942,8 @@ const unsubscribeRetirement = environmentLoader.onRetire((id, current) => {
   if (protectedIds.some(active => landscapeForTank(TANKS.find(tank => tank.id === active)) === landscape)) return
   const disposeGeometry = geometry => { geometry.disposeBoundsTree?.(); geometry.dispose() }
   const built = BUILT_LANDSCAPES.get(landscape)
-  for (const chunk of built?.result.chunks ?? []) disposeGeometry(chunk.geometry)
-  for (const geometry of built?.result.reefSurfaces ?? []) disposeGeometry(geometry)
+  for (const chunk of built?.chunks ?? []) disposeGeometry(chunk.geometry)
+  for (const geometry of built?.reefSurfaces ?? []) disposeGeometry(geometry)
   BUILT_LANDSCAPES.delete(landscape)
   for (const surfaces of [CORAL_REEF_SURFACES, FAN_REEF_SURFACES, MOUND_REEF_SURFACES, BUSH_REEF_SURFACES, TOADSTOOL_REEF_SURFACES, THICKET_REEF_SURFACES]) {
     for (const geometry of surfaces.get(landscape)?.geometries ?? []) disposeGeometry(geometry)

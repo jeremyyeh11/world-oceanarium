@@ -62,7 +62,7 @@ not a new creature animation type. `Seagrass.jsx` mounts it beside the sand.
 - About 19,500 leaves in 37 spatial chunks (20 WU), sharing geometry, texture and
   material. Bounds include the maximum sway. CPU frame work is the shared clock
   only; mounted resources are disposed on unmount, without a new source cache.
-- Normals remain at rest for this small ribbon bend. Lighting/palette of the
+- Normals do not follow this small ribbon bend. Lighting/palette of the
   reserve stays unchanged. Reference photo is not embedded or shipped.
 
 Headless desktop and phone-size screenshots render without console/shader errors.
@@ -263,8 +263,8 @@ upright, and were too few. Since `dev_3`:
   not see inside rock and proved nothing): every holdfast is inside rock; 0.5% of sampled lattice
   points are inside rock (2.4% before the distance rule and stances), thin edges between the test
   points.
-- Lighting: both faces of a fan are shaded with the front's normal (`applyCoralSway`), so the
-  side facing away from the sun no longer reads dark or missing.
+- Lighting: a fan is shaded as one thin sheet the sun shines through (`applyCoralSway`): its
+  normal always leans to the sun's side, so neither face reads dark or missing.
 - Orientation (`dev_6`, Jeremy: fans must not face the rock wall): faces steeper than 45° use
   local flow along the wall (`surfaceNormal × up`). The fan's sheet projects out from the wall,
   with its face normal exactly tangent to it. Both signs of that flow axis and three upward

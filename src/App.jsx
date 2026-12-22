@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import TankView from './components/TankView'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import SearchControl from './components/SearchControl'
-import EncyclopediaPage from './components/EncyclopediaPage'
 import LandingGate from './components/LandingGate'
 import EnvironmentSelector from './components/EnvironmentSelector'
 import EnvironmentLoader from './components/EnvironmentLoader'
@@ -13,10 +11,17 @@ import { environmentProgress } from './utils/environmentProgress'
 import { useCreatures } from './hooks/useCreatures'
 import { useEnvironmentNavigation } from './hooks/useEnvironmentLoading'
 import { useMediaQuery } from './hooks/useMediaQuery'
-import { pruneFishRuntime } from './components/fishRuntimeStore'
 import { triggerUiClickSound, useOceanAudio } from './hooks/useOceanAudio'
 import { DEBUG_TOGGLE_EVENT } from './utils/debugIdentifiers'
 import { APP_VERSION_LABEL, APP_VERSION_SHORT_LABEL } from './version'
+
+// The renderer and everything 3D come in files of their own, so the landing screen shows without
+// waiting for them. The tank's starts downloading at once, then the small one the Atlas adds.
+const loadTankView = () => import('./components/TankView')
+const loadAtlas = () => import('./components/EncyclopediaPage')
+const TankView = lazy(loadTankView)
+const EncyclopediaPage = lazy(loadAtlas)
+loadTankView().then(loadAtlas).catch(() => {})
 
 const BIOME_BY_ID = new Map(BIOMES.map(biome => [biome.id, biome]))
 const DEBUG_TAP_WINDOW_MS = 1200
@@ -97,7 +102,8 @@ export default function App() {
   // are visited. When the live data set changes, drop snapshots for creatures that no longer
   // exist so the store tracks the union of all tanks' creatures, not stale/removed ones.
   useEffect(() => {
-    pruneFishRuntime(new Set(creatureData.creatures.map(creature => String(creature.id))))
+    const ids = new Set(creatureData.creatures.map(creature => String(creature.id)))
+    import('./components/fishRuntimeStore').then(store => store.pruneFishRuntime(ids)).catch(() => {})
   }, [creatureData.creatures])
 
   useEffect(() => {
@@ -532,7 +538,7 @@ export default function App() {
   let page = null
 
   if (mountedTank && mountedBiome) {
-    page = <TankView biome={mountedBiome} tank={mountedTank} hidden={mountedHidden} paused={mountedPaused} creatures={creatureData.creatures} creatureDataLoading={creatureData.loading} creatureDataSource={creatureData.source} creatureDataError={creatureData.error} tankVisitSeed={tankVisitSeed} screenshotMode={screenshotMode} diverMode={diverMode} onExitDiverMode={exitDiverMode} onOpenEncyclopedia={openEncyclopedia} />
+    page = <Suspense fallback={null}><TankView biome={mountedBiome} tank={mountedTank} hidden={mountedHidden} paused={mountedPaused} creatures={creatureData.creatures} creatureDataLoading={creatureData.loading} creatureDataSource={creatureData.source} creatureDataError={creatureData.error} tankVisitSeed={tankVisitSeed} screenshotMode={screenshotMode} diverMode={diverMode} onExitDiverMode={exitDiverMode} onOpenEncyclopedia={openEncyclopedia} /></Suspense>
   }
 
   return (
@@ -727,11 +733,13 @@ export default function App() {
       {!screenshotMode && sourcesOpen && <SourcesModal onClose={() => setSourcesOpen(false)} />}
       {!screenshotMode && changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
       {!screenshotMode && encyclopediaOpen && (
-        <EncyclopediaPage
-          initialSpeciesId={encyclopediaSpeciesId}
-          mobileListFirst={mobileAtlasListFirst}
-          onClose={() => setEncyclopediaOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <EncyclopediaPage
+            initialSpeciesId={encyclopediaSpeciesId}
+            mobileListFirst={mobileAtlasListFirst}
+            onClose={() => setEncyclopediaOpen(false)}
+          />
+        </Suspense>
       )}
       {!screenshotMode && (
         <button

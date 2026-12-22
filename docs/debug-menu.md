@@ -30,7 +30,7 @@ Shared legend: pink LOD0/high; green LOD1/low; blue LOD2/far; purple LOD3/min; d
 - Rocks: mark the actual chosen hi/lo/rubble source (0/1/2, including lo fallback). Table corals mark hi/lo/far (0/1/2). Tags survive merging within one chunk without splitting it or adding draw calls.
 - Staghorn: tag actual hi/lo/far/min geometry, including the near level's temporary lo geometry before a sliced high-detail build and its lo fallback after retirement. Colour does not pretend that the LOD container's index is its current source mesh.
 - A one-byte-per-vertex diagnostic tier attribute is kept on derived landscape geometry. Normal shaders ignore it, but Three still uploads all geometry attributes, so budget that extra byte per derived vertex even with colours off. No source GLBs are edited.
-- Tint chains existing onBeforeCompile/cache-key hooks, overwrites final RGB only and preserves alpha, rig, morphs, depth, placements and LOD distances. Restore hooks exactly on switch-off/Exit/unmount; no texture disposal/material cloning. Water, procedural sand and effects are not GLBs and are not tinted. Scope is the reserve, not a separate Atlas view.
+- Tint replaces the node material's `outputNode` (final RGB only) and preserves alpha, rig, morphs, depth, placements and LOD distances. Restore it exactly on switch-off/Exit/unmount; no texture disposal/material cloning. Water, procedural sand and effects are not GLBs and are not tinted. Scope is the reserve, not a separate Atlas view.
 
 ## Honest measurements
 
@@ -38,7 +38,7 @@ Shared legend: pink LOD0/high; green LOD1/low; blue LOD2/far; purple LOD3/min; d
 
 - FPS counts Canvas frames through R3F callbacks, not an independent requestAnimationFrame counter. Mean frame interval includes browser scheduling/vsync/GPU stalls. Still not a display scan-out or GPU-completion count.
 - CPU frame is mean synchronous R3F callback/render submission time in ms, measured between R3F before/after hooks. It does not mean CPU usage %, per-core load, asynchronous work or total browser CPU.
-- GPU ms uses EXT_disjoint_timer_query_webgl2, at most one pending query and at most two samples/s. Poll availability without blocking; invalidate disjoint/context-lost results; release owned queries. Missing extension/result displays unavailable, not a fake estimate. Device-wide GPU utilisation/VRAM are unavailable.
+- GPU ms uses three's `GPUTimer` on either backend, from a frame's first pass to its last, one frame at a time, read without blocking. Missing support displays unavailable, not a fake estimate. Device-wide GPU utilisation/VRAM are unavailable.
 - JS heap uses performance.memory.usedJSHeapSize when supported. It is not total RAM, decoded texture memory, GPU memory or RSS. Other browsers may report unavailable.
 - Draw calls/triangles are renderer.info sums across the latest complete active-canvas frame (including multipass). Temporarily disable automatic per-render resets, reset at frame start and restore the previous setting on cleanup. Resident geometry/texture counts are object counts, not bytes; DPR is renderer pixel ratio.
 - GPU timing, overlays and recompiling tint themselves have overhead. Software-GPU/browser-emulation results do not measure physical-phone FPS, latency, heat or touch feel.
@@ -49,9 +49,9 @@ Run npm test, npm run lint, npm run build, npm run verify:procedural-fish-assets
 
 - Pure/SSR tests: curated population/dead rows, exactly three overlay switches/two sections, persistent source/error text, selected-only readout, contextual Bask, truthful unavailable metrics and full LOD legend.
 - Actual Fish callback test: 180 fixed frames per mode; exact motion equivalence, slug/display-name identity, normal distant LOD despite diagnostic colours and removed Force prop, selected-only getter/steering and cleanup. The PR review regression covers an unpaired mahi: normally schooling species still report their live solo behaviour, with identical movement with/without inspection. GPU rendering is not simulated by this test.
-- Frame/GPU tests: count submitted frames only, CPU duration, unsupported/pending/disjoint/context-lost timers, external-query ownership and cleanup.
+- Frame/GPU tests: count submitted frames only, CPU duration, unsupported/pending/failed timers and cleanup.
 - Real Fish material-helper regression: repeated normal/grey/off/pink/off cycles preserve authored colour/emission and remove the diagnostic shader on every off path. Scalar diagnostic tint/emission writes removed; all colours are final-RGB overrides only.
-- Shader/geometry tests: chain procedural callbacks/cache keys, retain uniforms, exact restore; all tiers survive merging with unchanged positions.
+- Shader/geometry tests: keep the motion nodes, exact restore; all tiers survive merging with unchanged positions.
 - Existing full suite includes the 218-ray renderless school soak and procedural asset contracts. No data writes.
 
 Browser evidence/remaining gates are recorded with the PR and in external debug-menu-qa-v3 evidence. Local production preview uses missing-env fixtures, not live tables. Cold selection before startup readiness can leave the existing selector picked; waiting for startup then selecting normally works (selector/App/loading code unchanged). Jeremy accepted this iteration and authorized clean release; physical-phone performance/heat/touch measurements were not performed. Remote CI/deployment must be verified on the exact pushed commit; preview login protection is not deployed-app smoke.

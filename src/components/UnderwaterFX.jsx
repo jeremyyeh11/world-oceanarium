@@ -1,249 +1,176 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import {
+  Fn, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix, clamp, dot, exp, float, fract,
+  length, max, mix, mod, normalize, positionGeometry, pow, sin, cos, smoothstep, uniform, varying, vec2, vec3, vec4,
+} from 'three/tsl'
+import { LITE_GPU } from '../utils/lightingMode'
+import { createSpriteGeometry, spriteCorner, spriteVertex } from '../utils/spriteQuads'
+import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
+import { SUN_IN_WATER, waveSlope } from '../utils/waterWaves'
 
-const GOD_RAY_LEFT_ANGLE = -Math.PI / 12
-const GOD_RAY_SURFACE_START_Y = 15
-const SUSPENDED_PARTICLE_COUNT = 240
+const TIME = uniform(0)
+const TOWARD_SUN = vec3(SUN_IN_WATER.x, SUN_IN_WATER.y, SUN_IN_WATER.z)
 
-const BASIC_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-  varying float vFacing;
-  void main() {
-    vUv = uv;
-    // God-ray shafts are flat planes at a fixed orientation. Viewed edge-on (e.g. when the
-    // follow cam orbits behind a creature) they collapse to a hard bright vertical seam, so
-    // pass how squarely the camera faces the plane and fade the shaft out at grazing angles.
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vec3 worldNormal = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
-    vec3 viewDir = normalize(cameraPosition - worldPos.xyz);
-    vFacing = abs(dot(worldNormal, viewDir));
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`
+// Marine snow fills a box around the camera: what drifts out of one side comes back in at the
+// other, faded, so there is always some about, wherever a followed animal leads.
+const SNOW_BOX = [48, 24, 52]
+const SNOW_COUNT = LITE_GPU ? 300 : 480
+// A few specks close to the lens, out of focus: large, soft and barely there.
+const NEAR_BOX = [7, 5, 7]
+const NEAR_COUNT = LITE_GPU ? 0 : 26
 
-const RAY_FRAGMENT = /* glsl */ `
-  uniform float uTime;
-  uniform float uSeed;
-  uniform float uStrength;
-  uniform float uFadeLength;
-  varying vec2 vUv;
-  varying float vFacing;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(91.7, 271.3))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  void main() {
-    // Keep rays strongest near the visible water surface and fade them deeper.
-    float fromSurface = vUv.y;
-    float depthFade = pow(fromSurface, 0.55);
-    float halfWidth = mix(0.08, 0.28, depthFade);
-    float feather = mix(0.26, 0.52, 1.0 - depthFade);
-    float topInfluence = pow(fromSurface, 1.35);
-    float wobbleSpeed = 0.035 + fract(uSeed * 0.317) * 0.040;
-    float centerLine = 0.5
-      + sin(uTime * wobbleSpeed + uSeed * 1.73) * 0.026 * topInfluence
-      + sin(uTime * (wobbleSpeed * 0.57) + uSeed * 0.91) * 0.014 * topInfluence;
-    float widthPulse = 1.0 + sin(uTime * (wobbleSpeed * 0.82) + uSeed * 2.11) * 0.045 * topInfluence;
-    float center = 1.0 - smoothstep(halfWidth * widthPulse, halfWidth * widthPulse + feather, abs(vUv.x - centerLine));
-    float sideFade = smoothstep(0.0, 0.24, vUv.x) * smoothstep(1.0, 0.76, vUv.x);
-    float surfaceFade = smoothstep(0.0, 0.16, fromSurface);
-    float fadeStart = 1.0 - uFadeLength;
-    float lengthFade = smoothstep(fadeStart, min(0.98, fadeStart + 0.24), fromSurface);
-    float vertical = depthFade * surfaceFade * lengthFade;
-    // Dusty, uneven light: a coarse drift plus a finer grain octave so the shaft
-    // breaks up instead of reading as a clean gradient decal.
-    vec2 driftUv = vec2(vUv.x * 1.35 + uSeed + uTime * 0.018, vUv.y * 2.4 - uTime * 0.075);
-    vec2 grainUv = vec2(vUv.x * 5.6 - uSeed * 2.1 + uTime * 0.031, vUv.y * 7.4 - uTime * 0.112);
-    float dust = noise(driftUv) * 0.62 + noise(grainUv) * 0.38;
-    float shimmer = 0.5 + dust * 0.72;
-    float breath = mix(
-      0.96 + sin(uTime * 0.040 + uSeed * 1.43) * 0.04,
-      0.88 + sin(uTime * 0.068 + uSeed * 1.17) * 0.12,
-      topInfluence
-    );
-    // Fade the shaft out as the view grazes the plane so it never reads as an edge-on seam.
-    float facingFade = smoothstep(0.12, 0.42, vFacing);
-    float alpha = center * sideFade * vertical * shimmer * breath * facingFade * uStrength * 0.32;
-    gl_FragColor = vec4(0.34, 0.70, 0.90, alpha);
-  }
-`
-
-
-const PARTICLE_VERTEX = /* glsl */ `
-  uniform float uTime;
-  attribute float aSeed;
-  attribute float aSize;
-  varying float vAlpha;
-  varying float vGlow;
-
-  void main() {
-    vec3 p = position;
-    // Marine snow: a very slow net sink with gentle lateral sway, wrapping over the
-    // column height so the field stays populated without popping.
-    float sink = fract(aSeed * 13.71 - uTime * 0.012);
-    p.x += sin(uTime * 0.135 + aSeed * 4.17) * 0.11;
-    p.y += (0.5 - sink) * 1.35 + sin(uTime * 0.095 + aSeed * 6.31) * 0.045;
-    p.z += cos(uTime * 0.120 + aSeed * 5.43) * 0.095;
-
-    // Particles high in the column catch more downwelling light than deep ones.
-    vGlow = mix(0.5, 1.0, smoothstep(-9.0, 11.0, p.y));
-
-    vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-    float distanceFade = smoothstep(46.0, 6.0, -mvPosition.z);
-    vAlpha = distanceFade * (0.35 + fract(aSeed * 17.13) * 0.65);
-    gl_PointSize = aSize * (36.0 / max(8.0, -mvPosition.z));
-    gl_Position = projectionMatrix * mvPosition;
-  }
-`
-
-const PARTICLE_FRAGMENT = /* glsl */ `
-  varying float vAlpha;
-  varying float vGlow;
-
-  void main() {
-    vec2 p = gl_PointCoord - 0.5;
-    float r = dot(p, p) * 4.0;
-    float softDot = smoothstep(1.0, 0.0, r);
-    float core = smoothstep(0.20, 0.0, r);
-    float alpha = (softDot * 0.12 + core * 0.05) * vAlpha * vGlow;
-    gl_FragColor = vec4(0.72, 0.96, 1.0, alpha);
-  }
-`
-
-function LightRay({ x, surfaceY = GOD_RAY_SURFACE_START_Y, z, width, height, rotation, strength, seed, fadeLength }) {
-  const material = useRef()
-  const centerY = surfaceY - Math.cos(rotation) * height * 0.5
-  const uniforms = useMemo(() => ({
-    uTime: { value: 0 },
-    uSeed: { value: seed },
-    uStrength: { value: strength },
-    uFadeLength: { value: fadeLength },
-  }), [seed, strength, fadeLength])
-
-  useFrame(({ clock }) => {
-    if (!material.current) return
-    material.current.uniforms.uTime.value = clock.getElapsedTime()
-  })
-
-  return (
-    <group position={[x, centerY, z]} rotation={[0, 0, rotation]}>
-      <mesh raycast={() => null}>
-        <planeGeometry args={[width, height, 8, 8]} />
-        <shaderMaterial
-          ref={material}
-          uniforms={uniforms}
-          vertexShader={BASIC_VERTEX}
-          fragmentShader={RAY_FRAGMENT}
-          transparent
-          depthWrite={false}
-          depthTest
-          blending={THREE.NormalBlending}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-    </group>
-  )
+function fraction(value) {
+  return value - Math.floor(value)
 }
 
-function LightRays() {
-  const rays = useMemo(() => [
-    [-11.4, GOD_RAY_SURFACE_START_Y, -4.8, 3.2, 18.5, GOD_RAY_LEFT_ANGLE, 0.22, 1.1, 0.78],
-    [-6.6, GOD_RAY_SURFACE_START_Y, -2.6, 5.2, 20.0, GOD_RAY_LEFT_ANGLE, 0.18, 3.6, 0.94],
-    [-1.8, GOD_RAY_SURFACE_START_Y, -5.8, 2.8, 21.0, GOD_RAY_LEFT_ANGLE, 0.20, 7.4, 0.66],
-    [3.4, GOD_RAY_SURFACE_START_Y, -3.6, 4.6, 19.5, GOD_RAY_LEFT_ANGLE, 0.17, 11.9, 0.86],
-    [8.2, GOD_RAY_SURFACE_START_Y, -6.6, 2.3, 20.8, GOD_RAY_LEFT_ANGLE, 0.20, 16.2, 0.58],
-    [-3.9, GOD_RAY_SURFACE_START_Y, -9.2, 1.8, 22.0, GOD_RAY_LEFT_ANGLE, 0.15, 21.7, 0.72],
-    [5.8, GOD_RAY_SURFACE_START_Y, -11.4, 1.4, 22.6, GOD_RAY_LEFT_ANGLE, 0.13, 27.3, 0.50],
-    [-14.8, GOD_RAY_SURFACE_START_Y, -8.2, 1.7, 19.8, GOD_RAY_LEFT_ANGLE, 0.12, 31.6, 0.62],
-    [-8.8, GOD_RAY_SURFACE_START_Y, -12.8, 1.2, 23.2, GOD_RAY_LEFT_ANGLE, 0.10, 36.4, 0.54],
-    [-0.2, GOD_RAY_SURFACE_START_Y, -15.2, 1.0, 24.0, GOD_RAY_LEFT_ANGLE, 0.09, 42.1, 0.48],
-    [10.6, GOD_RAY_SURFACE_START_Y, -8.8, 1.6, 20.6, GOD_RAY_LEFT_ANGLE, 0.12, 47.8, 0.68],
-    [13.8, GOD_RAY_SURFACE_START_Y, -13.6, 1.1, 23.6, GOD_RAY_LEFT_ANGLE, 0.09, 53.2, 0.52],
-  ], [])
-
-  // Fan each shaft's tilt by its horizontal position so the rays diverge from an
-  // off-screen upper-left sun instead of marching as identical parallel bands.
-  return rays.map(([x, surfaceY, z, width, height, rotation, strength, seed, fadeLength]) => {
-    const fannedRotation = rotation + (x + 3) * 0.010
-    return (
-      <LightRay key={seed} x={x} surfaceY={surfaceY} z={z} width={width} height={height} rotation={fannedRotation} strength={strength} seed={seed} fadeLength={fadeLength} />
-    )
-  })
+function createSnowGeometry(count, box) {
+  const homes = new Float32Array(count * 3)
+  const seeds = new Float32Array(count)
+  const sizes = new Float32Array(count)
+  for (let index = 0; index < count; index += 1) {
+    const rx = fraction(Math.sin(index * 91.73) * 43758.5453123)
+    const ry = fraction(Math.sin((index + 11.0) * 47.19) * 24634.6345)
+    const rz = fraction(Math.sin((index + 29.0) * 18.87) * 13617.3437)
+    homes[index * 3] = rx * box[0]
+    homes[index * 3 + 1] = ry * box[1]
+    homes[index * 3 + 2] = rz * box[2]
+    seeds[index] = rx
+    sizes[index] = 1.5 + ((rx + ry * 0.7 + rz * 0.3) % 1) * 2.0
+  }
+  return createSpriteGeometry({ aHome: [homes, 3], aSeed: [seeds, 1], aSize: [sizes, 1] })
 }
 
+function createSnowMaterial(box, blurred) {
+  const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false })
+  material.name = blurred ? 'specks at the lens' : 'marine snow'
+  const seed = attribute('aSeed', 'float')
+  const extent = vec3(...box)
 
-function SuspendedParticles() {
-  const material = useRef()
-  const geometry = useMemo(() => {
-    const positions = new Float32Array(SUSPENDED_PARTICLE_COUNT * 3)
-    const seeds = new Float32Array(SUSPENDED_PARTICLE_COUNT)
-    const sizes = new Float32Array(SUSPENDED_PARTICLE_COUNT)
-
-    for (let index = 0; index < SUSPENDED_PARTICLE_COUNT; index += 1) {
-      const seed = (Math.sin(index * 91.73) * 43758.5453123) % 1
-      const seedA = seed < 0 ? seed + 1 : seed
-      const seedB = (Math.sin((index + 11.0) * 47.19) * 24634.6345) % 1
-      const seedC = (Math.sin((index + 29.0) * 18.87) * 13617.3437) % 1
-      const rx = seedA
-      const ry = seedB < 0 ? seedB + 1 : seedB
-      const rz = seedC < 0 ? seedC + 1 : seedC
-
-      positions[index * 3] = -24 + rx * 48
-      positions[index * 3 + 1] = -9 + ry * 24
-      positions[index * 3 + 2] = -20 + rz * 26
-      seeds[index] = seedA
-      sizes[index] = 1.5 + ((rx + ry * 0.7 + rz * 0.3) % 1) * 2.0
-    }
-
-    const nextGeometry = new THREE.BufferGeometry()
-    nextGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    nextGeometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
-    nextGeometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
-    return nextGeometry
-  }, [])
-  const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
-
-  useFrame(({ clock }) => {
-    if (material.current) material.current.uniforms.uTime.value = clock.getElapsedTime()
-  })
-
-  return (
-    <points geometry={geometry} raycast={() => null} frustumCulled={false}>
-      <shaderMaterial
-        ref={material}
-        uniforms={uniforms}
-        vertexShader={PARTICLE_VERTEX}
-        fragmentShader={PARTICLE_FRAGMENT}
-        transparent
-        depthWrite={false}
-        depthTest
-        blending={THREE.NormalBlending}
-      />
-    </points>
+  // A very slow net sink with gentle lateral sway.
+  const sway = vec3(
+    sin(TIME.mul(0.135).add(seed.mul(4.17))).mul(0.11),
+    sin(TIME.mul(0.095).add(seed.mul(6.31))).mul(0.045).sub(TIME.mul(0.0162)),
+    cos(TIME.mul(0.12).add(seed.mul(5.43))).mul(0.095),
   )
+  const centre = cameraPosition.sub(extent.mul(0.5))
+  const local = mod(attribute('aHome', 'vec3').add(sway).sub(centre), extent).sub(extent.mul(0.5)).toVar()
+  const world = local.add(cameraPosition).toVar()
+  const away = cameraViewMatrix.mul(vec4(world, 1)).z.negate().toVar()
+
+  const rim = local.abs().div(extent.mul(0.5))
+  const inside = smoothstep(0.8, 1, max(rim.x, max(rim.y, rim.z))).oneMinus()
+  // Specks high in the column catch more downwelling light than deep ones, and far more with the
+  // sun behind them; none hang above the surface.
+  const height = mix(0.5, 1, smoothstep(-9, 11, world.y)).mul(smoothstep(SURFACE_PLANE_Y - 0.6, SURFACE_PLANE_Y, world.y).oneMinus())
+  const sunBehind = pow(max(dot(normalize(local), TOWARD_SUN), 0), 4).mul(2.2).add(1)
+  const light = height.mul(sunBehind).mul(inside).mul(fract(seed.mul(17.13)).mul(0.65).add(0.35))
+  const size = attribute('aSize', 'float')
+
+  if (blurred) {
+    // Out of focus: the nearer, the wider and the fainter.
+    const near = clamp(away, 0.7, 3.5)
+    material.vertexNode = spriteVertex(world, size.mul(float(38).div(near)))
+    const faint = varying(light.mul(smoothstep(0.7, 1.3, away)).mul(smoothstep(2.4, 3.4, away).oneMinus()))
+    material.colorNode = Fn(() => {
+      const r = length(varying(spriteCorner)).mul(2)
+      // A lens blurs a point into an even disc, a touch brighter at its edge.
+      const disc = smoothstep(0.78, 1, r).oneMinus().mul(smoothstep(0.3, 0.9, r).mul(0.5).add(0.6))
+      return vec4(vec3(0.45, 0.85, 1), disc.mul(faint).mul(0.02))
+    })()
+    return material
+  }
+
+  material.vertexNode = spriteVertex(world, size.mul(float(36).div(max(8, away))))
+  const shown = varying(light.mul(smoothstep(6, 46, away).oneMinus()))
+  material.colorNode = Fn(() => {
+    const p = varying(spriteCorner)
+    const r = dot(p, p).mul(4).toVar()
+    const softDot = smoothstep(0, 1, r).oneMinus()
+    const core = smoothstep(0, 0.2, r).oneMinus()
+    return vec4(vec3(0.48, 0.91, 1), softDot.mul(0.12).add(core.mul(0.05)).mul(shown).mul(0.8))
+  })()
+  return material
+}
+
+function MarineSnow({ count, box, blurred = false }) {
+  const geometry = useMemo(() => createSnowGeometry(count, box), [count, box])
+  const material = useMemo(() => createSnowMaterial(box, blurred), [box, blurred])
+  useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])
+  return <mesh geometry={geometry} material={material} raycast={() => null} frustumCulled={false} renderOrder={blurred ? 2 : 0} />
+}
+
+// Light shafts, only in a reserve that asks for them. The water in view is cut into a few slices
+// facing the camera, each lit where the ripples above focus the sun down onto it, and added up.
+// The pattern belongs to the water, not to the slices, so there is no plane to see edge-on, and
+// animals stand in front of the slices behind them.
+const SLICES = LITE_GPU ? [7, 13, 22, 35] : [5, 8, 12, 17, 24, 33, 45]
+// Shafts are this many times longer than wide along the view's depth, which joins the slices up.
+const SHAFT_STRETCH = 3.2
+
+function createShaftGeometry() {
+  const distances = new Float32Array(SLICES)
+  const thickness = new Float32Array(SLICES.map((distance, i) => (distance - (SLICES[i - 1] ?? 2.5)) / 10))
+  return createSpriteGeometry({ aDistance: [distances, 1], aThickness: [thickness, 1] })
+}
+
+function createShaftMaterial() {
+  const strength = uniform(0)
+  const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false })
+  material.name = 'light shafts'
+  const distance = attribute('aDistance', 'float')
+  // A quad that exactly fills the view at this distance.
+  const ndc = positionGeometry.xy.mul(2)
+  const viewX = ndc.x.add(cameraProjectionMatrix.element(2).x).div(cameraProjectionMatrix.element(0).x)
+  const viewY = ndc.y.add(cameraProjectionMatrix.element(2).y).div(cameraProjectionMatrix.element(1).y)
+  const view = vec4(vec3(viewX, viewY, -1).mul(distance), 1).toVar()
+  material.vertexNode = cameraProjectionMatrix.mul(view)
+  const world = varying(cameraWorldMatrix.mul(view).xyz)
+  const fade = varying(exp(distance.mul(-0.035)).mul(attribute('aThickness', 'float')))
+
+  material.colorNode = Fn(() => {
+    const below = float(SURFACE_PLANE_Y).sub(world.y).toVar()
+    // Back up along the sun to where this light came through the surface.
+    const entry = world.xz.add(vec2(SUN_IN_WATER.x, SUN_IN_WATER.z).mul(below.div(SUN_IN_WATER.y))).toVar()
+    const p = vec2(entry.x, entry.y.div(SHAFT_STRETCH))
+    const broad = waveSlope(p, TIME, { tile: 47, turn: 0.4, rate: 0.17, drift: [0.12, 0.03] })
+    const fine = waveSlope(p, TIME, { tile: 15, turn: 1.9, rate: 0.31, drift: [-0.06, 0.04] })
+    const focus = broad.x.mul(0.72).add(fine.x.mul(0.5))
+    const shaft = pow(smoothstep(0.1, 2.1, focus), 1.6)
+    // They gather a little under the surface and thin out into the deep.
+    const reach = smoothstep(0, 5, below).mul(exp(max(below, 0).mul(-0.075)))
+    return vec4(vec3(0.06, 0.45, 0.92), shaft.mul(reach).mul(fade).mul(strength))
+  })()
+  return { material, strength }
+}
+
+const SHAFT_STRENGTH = 0.22
+
+function LightShafts({ shown }) {
+  const mesh = useRef(null)
+  const geometry = useMemo(createShaftGeometry, [])
+  const { material, strength } = useMemo(createShaftMaterial, [])
+  useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])
+  useFrame((_, delta) => {
+    // Around the loading screen the clock can jump, even backward, which must not reach the light.
+    const step = THREE.MathUtils.clamp(delta, 0, 0.1)
+    strength.value = THREE.MathUtils.damp(strength.value, shown ? SHAFT_STRENGTH : 0, 1.6, step)
+    if (mesh.current) mesh.current.visible = strength.value > 0.002
+  })
+  return <mesh ref={mesh} geometry={geometry} material={material} raycast={() => null} frustumCulled={false} renderOrder={1} />
 }
 
 export default function UnderwaterFX({ biome = 'ocean', showGodRays = true }) {
+  useFrame(({ clock }) => { TIME.value = clock.getElapsedTime() })
   if (biome !== 'ocean') return null
 
   return (
     <group>
-      {showGodRays && <LightRays />}
-      <SuspendedParticles />
-      {/* Surface shimmer now lives in WaterSurface; keep this disabled to avoid a duplicate mid-screen horizon band. */}
+      <LightShafts shown={showGodRays} />
+      <MarineSnow count={SNOW_COUNT} box={SNOW_BOX} />
+      {NEAR_COUNT > 0 && <MarineSnow count={NEAR_COUNT} box={NEAR_BOX} blurred />}
     </group>
   )
 }

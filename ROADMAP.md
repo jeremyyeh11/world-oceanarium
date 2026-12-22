@@ -19,9 +19,9 @@ Status: `Current in development` — `v0.52.0-dev_1`, branch `feat/lighting-rede
 [Contract](docs/lighting.md).
 
 - [x] Sun shadows, ambient occlusion, water surface and per-reserve looks in all three reserves.
-- [ ] Jeremy review of each reserve on a phone, against `?lighting=classic`.
+- [x] Move every 3D view to `WebGPURenderer` with TSL shaders and a WebGL 2 fallback, and remove the classic look.
+- [ ] Jeremy review of each reserve on a desktop and on a phone.
 - [ ] Measure frame rate on a physical phone.
-- [ ] On acceptance, remove the classic switch and the code only it uses (`docs/lighting.md`).
 
 ### Yellowfin Tuna follow-ups
 
@@ -185,9 +185,9 @@ Status: shipped in clean `v0.50.2` (2026-12-22), accepted from `v0.50.2-dev_1`,
 - [x] Jeremy accepted #205 for clean promotion and merge on 2026-12-22.
 - [ ] Physical-phone check of the fish textures and the first load. `Backlog`
 - [x] Bake The Reefs' coral placement at build time (shipped in `v0.50.3`, above).
-- [ ] Shader link freeze entering The Reefs (about 3 s on a desktop, 27 programs): link in the background
-  and share programs between species. Turning `checkShaderErrors` off only moves the wait. `Backlog`
-- [ ] Split the bundle so the landing screen does not wait for the 3D code (488 KB to about 120 KB). `Backlog`
+- [x] Shader link freeze entering The Reefs: shaders are now built in the background and shared by a species (`v0.52.0`).
+- [ ] Measure that on a phone. `Backlog`
+- [x] Split the bundle so the landing screen does not wait for the 3D code: 143 KB gzipped (`v0.52.0`).
 - [ ] The Reefs needs about 390 MB of decoded textures, the others about 80 MB: measure on a phone first. `Backlog`
 
 ### The Shallows seagrass
@@ -919,12 +919,10 @@ Still open, unblocked:
 - [ ] The mahi texture (`baccb3fdc1`, 1920x1080, 3.48 MB) is byte-identical across `mahi-mahi_female_static_parts.glb` and `mahi-mahi_male_static_parts.glb`. `useGLTF` caches per URL, so it is two separate GPU uploads of one image (~10.5 MB of duplicate VRAM). The sardine equivalent is already resolved — one file, one copy.
 - [ ] Self-host the webfont (dupe of the CRT item above): `index.html` render-blocks on a `fonts.googleapis.com` stylesheet for Pixelify Sans + Jersey 15 + IBM Plex Mono (added `v0.17.2-dev_1`), costing a third-party DNS + TLS + fetch before first paint.
 - [ ] `public/models` ships 14.99 MB with **no** Draco, meshopt or KTX2 compression on any `.glb`.
-- [ ] Single ~1.49 MB JS chunk (438 kB gzip), no code splitting; `EncyclopediaPage` and its own `<Canvas>` are statically imported in `App.jsx:4`. Measure before acting — `three` is shared with the tank, so splitting may move less than it looks.
+- [x] Single ~1.49 MB JS chunk: `TankView` and `EncyclopediaPage` are lazy since `v0.52.0`.
 - [ ] One-off hitch on first load was reported but not diagnosed. Distinguish before fixing: a hitch at the *same* moment each reload (first mahi entering view) is 1920x1080 PNG decode plus first-render GPU upload; random timing is network.
 
 Explicitly rejected — do not re-propose:
-- Reducing the water surface below 256x256 subdivisions. `WaterSurface.jsx` documents that 256 is what supports the 3.7 WU reflection spectrum across the 320 WU plane; coarser subdivision aliases the waves. Its `DoubleSide` material is also load-bearing — the camera is clamped below the surface (`MAX_FOLLOW_CAMERA_Y`), so it only ever sees the back face.
-- Converting the three remaining tank blend layers to normal blending. Unlike `.crt-screen` these carry real colour, so the swap is visible: `.tank-depth-absorption` shifts 16.2/255, `.tank-top-exposure` 18.4/255, `.screenshot-grain` 17.9/255. Would need an accepted visual change or a move into the WebGL pass.
 - `backdrop-filter` cleanup over the live canvas. `crt-retrofit.css` already zeroes `.tank-switcher`, `.tank-back-button`, `.fish-search-input`, `.screenshot-help-card`, `.debug-panel` and `.focus-hint`; what survives the cascade is small buttons and the encyclopedia panels, which is not worth the churn.
 
 ## Feature backlog

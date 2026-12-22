@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { reserveDepthLabel } from '../utils/reserveDepth'
 import { attentionOrder } from '../utils/attentionOrder'
+import { assetUrl } from '../utils/assetUrl'
 
 // Must match the environment-card-pick duration in environments.css, so the chosen
 // card finishes lighting up before the loader takes over.
@@ -97,7 +98,7 @@ export default function EnvironmentSelector({ tanks, biomesById, speciesCountByT
                 className={`environment-card crt-panel${pickedId === tank.id ? ' is-picked' : ''}`}
                 style={{
                   '--environment-swatch': swatchFor(tank, biomesById.get(tank.biome)),
-                  '--environment-preview': tank.cardImage ? `url(${tank.cardImage})` : 'none',
+                  '--environment-preview': tank.cardImage ? `url(${assetUrl(tank.cardImage)})` : 'none',
                 }}
                 disabled={Boolean(pickedId)}
                 onClick={() => pick(tank.id)}

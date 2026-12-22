@@ -72,6 +72,8 @@ export async function loadEnvironmentAsset(asset, { signal, beforeDecode = () =>
     } else if (asset.kind === 'texture') {
       blobUrl = URL.createObjectURL(new Blob([buffer]))
       value = await textureLoader.loadAsync(blobUrl)
+    } else if (asset.kind === 'json') {
+      value = JSON.parse(new TextDecoder().decode(buffer))
     } else throw new Error(`Unsupported environment asset kind: ${asset.kind}`)
     const resources = resourcesOf(value)
     if (controller.signal.aborted) { resources.dispose(); throw new Error(`Asset load cancelled: ${asset.url}`) }

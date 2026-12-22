@@ -8,6 +8,14 @@
 // Each change is `new` (something to see or do) or `fix` (something that was wrong).
 export const VISITOR_CHANGELOG = [
   {
+    version: 'v0.50.3',
+    date: '2026-12-22',
+    title: 'A quicker way into The Reefs',
+    changes: [
+      ['fix', 'The Reefs opens much sooner: its corals are ready when you arrive, instead of being set in place on your device each time.'],
+    ],
+  },
+  {
     version: 'v0.50.2',
     date: '2026-12-22',
     title: 'Faster loading',

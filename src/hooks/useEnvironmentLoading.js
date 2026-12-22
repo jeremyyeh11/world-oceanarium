@@ -78,6 +78,11 @@ export function useEnvironmentGLTF(url) {
   return useSources('gltf', [url])[0]
 }
 
+// Data a scene is built from (a landscape's `placedCorals`), parsed.
+export function useEnvironmentJSON(url) {
+  return useSources('json', [url])[0]
+}
+
 export function useEnvironmentTextures(input) {
   const gl = useThree(state => state.gl)
   const object = typeof input === 'object' && !Array.isArray(input)

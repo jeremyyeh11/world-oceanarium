@@ -274,7 +274,7 @@ The site's form and aim are on the reef state (`siteKind`, `siteAim`) and in the
 
 The tables join the surfaces the site search raycasts: one surface per table inside `reefReach`,
 built from its `_lo` mesh (700 triangles, 300 for the small table) with a BVH tree, and kept for
-the session with the placement.
+the session.
 
 - shelter, `under`: the level ray aims at the stalk, below the plate's underside. The rest point
   lands under the plate (hiding underneath) or between two stacked tiers (within).
@@ -311,7 +311,7 @@ Measured on desktop (2026-10-19, `v0.30.1-dev_1`):
 Each staghorn patch (one colour, 12 to 18 interlocking colonies, staghornPlacement.js) is one
 thicket to the fish: Landscape.jsx `thicketReefSurfaces` merges its colonies' `_far` meshes (350
 to 600 triangles each: the branches where they are, without the close-up detail) into one surface
-with a BVH tree, built one patch per slice after the placement (37 patches inside `reefReach`,
+with a BVH tree, built one patch per slice when the staghorn mounts (37 patches inside `reefReach`,
 119k triangles, 56 ms in all, 1.1 ms median and 3.6 ms worst per patch on desktop). Its meta
 carries the patch's middle, crown height and reach, and each colony's base, crown and reach.
 

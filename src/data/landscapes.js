@@ -448,6 +448,9 @@ export const LANDSCAPES = {
     scatter: { seed: 801, count: 60, xMin: -100, xMax: 100, zMin: -100, zMax: 60, width: [2, 6], height: [0.8, 1.8] },
     // Rubble chunks, 10–30 cm each.
     rubble: { count: 450, seed: 4127, xMin: -110, xMax: 110, zMin: -110, zMax: 60, sizeMin: 0.4, sizeMax: 1.2 },
+    // Where every coral and clam below stands, solved ahead of time: after changing the rocks, the
+    // view or any coral setting here, run `npm run bake:corals` (scripts/bake-corals.mjs).
+    placedCorals: '/models/landscape/reef-corals.json',
     // Table corals (src/components/coralPlacement.js), after Jeremy's references (2026-10-19):
     // a bommie crowned with tables, thin plates of many sizes in overlapping tiers, the biggest
     // low and spreading out over the sand, the smallest on top on visible stalks. He found

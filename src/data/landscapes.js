@@ -274,14 +274,14 @@ export const LANDSCAPES = {
     // dark rock under bright water. Its sunlit tops and dark undersides are the light's doing.
     // `warm` is turf and sand settled on what faces up, near the surface: ochre against the blue.
     rockShade: {
-      tone: 0.5,
+      tone: 0.56,
       warm: { color: [1.18, 1.02, 0.78], strength: 0.5, yLow: -18, yHigh: 0 },
     },
     // Sunlight caustics on everything the sun reaches (utils/caustics.js), projected in world
     // space along its rays. Kept subtle (Jeremy: "dont over do this"): cells about 2 WU (50 cm)
     // across, a slow drift, weaker by the sand, and gone beyond 60 WU.
     caustics: {
-      strength: 0.9,
+      strength: 0.65,
       scale: 12,
       speed: 0.02,
       depth: [-24, 0, 0.6],

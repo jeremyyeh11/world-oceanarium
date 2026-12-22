@@ -156,7 +156,7 @@ export function makeRockMaterial(textures, shade = null) {
   const photo = mix(mean, texture(textures.color, at).rgb, 0.68)
   const speckle = texture(textures.color, vec2(at.y.mul(3.9).add(at.x.mul(1.3)), at.x.mul(3.9).sub(at.y.mul(1.3)))).rgb.div(mean)
 
-  const slope = slopeOf(coarse).mul(0.55).add(slopeOf(fine).mul(0.75))
+  const slope = slopeOf(coarse).mul(0.16).add(slopeOf(fine).mul(0.24))
   const material = new MeshStandardNodeMaterial({ metalness: 0, envMapIntensity: 0.35 })
   material.normalNode = normalMap(vec3(slope.mul(-0.5).add(0.5), 1))
 

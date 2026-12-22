@@ -15,7 +15,7 @@ export const VISITOR_CHANGELOG = [
       ['new', 'Look up: the water surface ripples like the real thing, with the sky showing through a bright window overhead.'],
       ['new', 'The sun casts soft shadows across the rocks, sand, corals and animals.'],
       ['new', 'In The Reefs and The Shallows, shifting patterns of sunlight play over the sand, the rocks and the animals.'],
-      ['new', 'Colours are deeper: the water darkens toward the seabed, and distant rocks and animals fade into it.'],
+      ['new', 'The water has real depth: it darkens toward the seabed, and distant rocks and animals fade into it.'],
       ['fix', 'Choosing a reserve just as it finished loading no longer leaves the reserve cards stuck.'],
     ],
   },

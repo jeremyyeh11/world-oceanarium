@@ -15,7 +15,7 @@ Status labels:
 
 ### Lighting redesign
 
-Status: `Current in development` — `v0.53.0-dev_1`, branch `feat/webgpu-renderer` ·
+Status: `Current in development` — `v0.53.0-dev_2`, branch `feat/webgpu-renderer` ·
 [Contract](docs/lighting.md). Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign
 on the old renderer, which was never released.
 

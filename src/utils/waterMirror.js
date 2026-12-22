@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RenderTarget, WebGPUCoordinateSystem } from 'three/webgpu'
 import { uniform } from 'three/tsl'
+import { placeScene } from '../lighting/placedScene.js'
 import { redraws } from '../lighting/quality.js'
 
 // The reserve as the water surface mirrors it: the scene drawn a second time, small, from the
@@ -13,8 +14,7 @@ import { redraws } from '../lighting/quality.js'
 const MIRROR_LAYER = 5
 const RESOLUTION = 0.5
 const WIDER = 1.2
-// Draw every second frame, the ones between the sun's shadow map; the ripples hide the difference.
-const INTERVAL = 2
+// Frames between looks round the scene for things worth mirroring.
 const SORT_INTERVAL = 45
 // Smaller things than this (radius in WU, 25 cm each) are lost in the ripples: left out.
 const SMALLEST = 1.3
@@ -48,8 +48,6 @@ function sizeOf(object) {
 }
 
 function sortForMirror(scene) {
-  // Sizes are asked about before the renderer has placed anything this frame.
-  scene.updateMatrixWorld()
   lights.length = 0
   scene.traverse(object => {
     if (object.isLight) {
@@ -173,7 +171,7 @@ export function createWaterMirror(height) {
     viewProjection,
     amount,
     update(renderer, scene, camera) {
-      const { frame } = redraws
+      const { frame, mirrorEvery } = redraws
       // The renderer does this itself when it first draws with the camera, which is after this.
       if (camera.coordinateSystem !== renderer.coordinateSystem) {
         camera.coordinateSystem = renderer.coordinateSystem
@@ -181,19 +179,22 @@ export function createWaterMirror(height) {
       }
       camera.updateMatrixWorld()
       // Empty, the surface mirrors only the water's own colour, with no shader to rebuild.
-      if (!redraws.mirror || highestElevation(camera) < LEAST_ELEVATION || camera.matrixWorld.elements[13] > height) {
+      if (!mirrorEvery || highestElevation(camera) < LEAST_ELEVATION || camera.matrixWorld.elements[13] > height) {
         amount.value = 0
         mirrorView.active = false
         return
       }
-      if (amount.value > 0 && frame % INTERVAL === 0) return
-      if (frame % SORT_INTERVAL < INTERVAL || amount.value === 0) sortForMirror(scene)
+      // Redrawn every second frame, it takes the frames between the sun's shadow map.
+      if (amount.value > 0 && frame % mirrorEvery !== mirrorEvery - 1) return
       renderer.getDrawingBufferSize(size)
       image.setSize(Math.max(1, Math.round(size.x * RESOLUTION)), Math.max(1, Math.round(size.y * RESOLUTION)))
       placeCamera(renderer, camera)
+      // Placing the scene fills the schools' batches, with the fish this camera sees too.
+      mirrorView.active = true
+      placeScene(renderer, scene)
+      if (frame % SORT_INTERVAL < mirrorEvery || amount.value === 0) sortForMirror(scene)
       draw(renderer, scene)
       amount.value = 1
-      mirrorView.active = true
     },
     dispose() {
       mirrorView.active = false

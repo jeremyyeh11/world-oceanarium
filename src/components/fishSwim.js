@@ -196,6 +196,34 @@ const FISH_REGISTRY = new Map()
 // The registry entries with any menace at all — a handful (the mako and the mahi) against ~275
 // sardines — so the per-frame threat check reads these instead of scanning every fish.
 const THREAT_ENTRIES = new Map()
+// Who can alarm whom depends only on species, reserve and school, which stay as they are while a fish
+// swims. So THREAT_ENTRIES is sorted out once for each such set of fish (`threatsFacing`), in the same
+// order, and the per-frame checks measure distances only to threats that could count. Emptied
+// whenever a threat comes, goes or changes.
+const threatLists = new Map()
+let threatListsVersion = 0
+
+function forgetThreatLists() {
+  threatLists.clear()
+  threatListsVersion += 1
+}
+
+function sharedThreatList(key, keep) {
+  let list = threatLists.get(key)
+  if (!list) {
+    list = []
+    THREAT_ENTRIES.forEach(other => { if (keep(other)) list.push(other) })
+    threatLists.set(key, list)
+  }
+  return list
+}
+
+// The threats a fish of this wariness, in this reserve and school, minds at all.
+function threatsFacing(biome, wariness, schoolId) {
+  return sharedThreatList(`${biome}|${wariness}|${schoolId ?? ''}`, other => (
+    other.biome === biome && !(schoolId && other.schoolId === schoolId) && other.menace * wariness > BOID_THREAT_MIN_PAIR
+  ))
+}
 // The registry entries at least BODY_CLEARANCE_MIN_LENGTH long: the mako, the whale shark, the
 // larger mahi.
 const LARGE_BODY_ENTRIES = new Map()
@@ -704,7 +732,7 @@ function setSideBoundaryOutwardNormal(out, side, z, bounds) {
 // then they are straight, at ±bounds.x at every depth. Or a wedge of its own (swim.boundsWedge,
 // The Shallows): sides that widen with distance from an apex at the tank's camera, `margin` +
 // `slope` × the distance, so they stay just outside the view at every depth.
-function halfXAt(bounds, z) {
+export function halfXAt(bounds, z) {
   if (bounds?.wedge) return wedgeHalfX(bounds.wedge, z)
   return bounds?.box ? bounds.x : projectedScreenHalfXAtZ(z)
 }
@@ -1679,21 +1707,20 @@ export function computeBoidSteering(out, fish, creature, swim, school = null, fo
   // over the lookahead (its current position when it is not moving).
   boidThreat.set(0, 0, 0)
   boidAvoidIds.clear()
-  THREAT_ENTRIES.forEach((other, id) => {
-    if (id === creature.id || other.biome !== creature.biome) return
-    // Schoolmates keep collision separation, but do not evade each other as predators.
-    if (school?.id && other.schoolId === school.id) return
-    const threatPair = other.menace * params.wariness
-    if (threatPair <= BOID_THREAT_MIN_PAIR) return
+  // Schoolmates keep collision separation, but do not evade each other as predators.
+  const threats = threatsFacing(creature.biome, params.wariness, school?.id)
+  for (let i = 0; i < threats.length; i += 1) {
+    const other = threats[i]
+    if (other.id === creature.id) continue
     boidDelta.subVectors(fish.position, other.position)
     boidDelta.y *= 0.55
-    if (boidDelta.lengthSq() < 0.000001 || !closestThreatApproach(boidDelta, fish.position, other)) return
+    if (boidDelta.lengthSq() < 0.000001 || !closestThreatApproach(boidDelta, fish.position, other)) continue
     const proximity = THREE.MathUtils.clamp(1 - boidDelta.length() / threatRadiusToward(other, threatRadius), 0, 1)
-    if (proximity <= 0) return
+    if (proximity <= 0) continue
     boidDelta.normalize()
-    boidThreat.addScaledVector(boidDelta, threatPair * proximity * proximity * BOID_THREAT_WEIGHT)
-    boidAvoidIds.add(id)
-  })
+    boidThreat.addScaledVector(boidDelta, other.menace * params.wariness * proximity * proximity * BOID_THREAT_WEIGHT)
+    boidAvoidIds.add(other.id)
+  }
 
   // Phase 2 — gather social candidates within the perception radius, then sort nearest-first.
   // Threats inside it are gathered too: a nearby mahi still takes a neighbor slot and is still
@@ -1942,8 +1969,10 @@ const GIVE_WAY_MARGIN = 3
 const GIVE_WAY_LOOKAHEAD_SECONDS = 3
 
 export function giveWaySlot(slot, creature) {
-  THREAT_ENTRIES.forEach((other, id) => {
-    if (other.startles !== false || id === creature.id || other.biome !== creature.biome) return
+  const gentle = sharedThreatList(`gentle|${creature.biome}`, other => other.startles === false && other.biome === creature.biome)
+  for (let i = 0; i < gentle.length; i += 1) {
+    const other = gentle[i]
+    if (other.id === creature.id) continue
     const half = other.bodyLength * 0.5
     const lookahead = (other.speed ?? 0) * GIVE_WAY_LOOKAHEAD_SECONDS
     const fx = other.forward.x
@@ -1955,11 +1984,11 @@ export function giveWaySlot(slot, creature) {
     const side = (dx * fz - dz * fx) / fl
     const reach = Math.abs(side) / (half + GIVE_WAY_MARGIN)
       + Math.abs(along) / (half * 0.5 + GIVE_WAY_MARGIN + lookahead * 0.5)
-    if (reach >= 1) return
+    if (reach >= 1) continue
     const gap = (other.bodyLength * GIVE_WAY_GAP_BODY_LENGTHS + GIVE_WAY_MARGIN) * Math.sqrt(1 - reach * reach)
     if (slot.y >= other.position.y) slot.y = Math.max(slot.y, other.position.y + gap)
     else slot.y = Math.min(slot.y, other.position.y - gap)
-  })
+  }
   return slot
 }
 
@@ -1971,76 +2000,62 @@ export function giveWaySlot(slot, creature) {
 // the unit direction away from the worst threat's path — the way a startled fish should flee.
 export function threatLevelAt(position, creature, swim, escapeOut = null) {
   if (THREAT_ENTRIES.size === 0) return 0
-  const params = boidParamsForCreature(creature, swim)
-  if (params.wariness <= 0) return 0
-  const threatRadius = boidPerceptionRadius(creature, swim, params) * BOID_THREAT_PERCEPTION_SCALE
+  const self = FISH_REGISTRY.get(creature.id)
+  // Everything here but the distances is the same every frame, so it is kept with the fish's entry.
+  const known = self?.creature === creature && self.swim === swim
+  const params = known ? self.boidParams : boidParamsForCreature(creature, swim)
+  const { wariness } = params
+  if (wariness <= 0) return 0
+  let threats
+  if (known && self.threatsVersion === threatListsVersion) threats = self.threats
+  else {
+    threats = threatsFacing(creature.biome, wariness, self?.schoolId)
+    if (known) {
+      self.threats = threats
+      self.threatsVersion = threatListsVersion
+    }
+  }
+  if (threats.length === 0) return 0
+  const threatRadius = (known ? self.perceptionRadius : boidPerceptionRadius(creature, swim, params)) * BOID_THREAT_PERCEPTION_SCALE
+  const { x, y, z } = position
   let level = 0
-  const schoolId = FISH_REGISTRY.get(creature.id)?.schoolId
-  THREAT_ENTRIES.forEach((other, id) => {
-    if (id === creature.id || other.biome !== creature.biome || other.startles === false) return
-    if (schoolId && other.schoolId === schoolId) return
-    const threatPair = other.menace * params.wariness
-    if (threatPair <= BOID_THREAT_MIN_PAIR || threatPair <= level) return
+  for (let i = 0; i < threats.length; i += 1) {
+    const other = threats[i]
     // Most are too far off to matter even at the near end of their path: skip those first, since
     // every fish asks this about every threat every frame.
     const reach = threatRadiusToward(other, threatRadius)
     const furthest = reach + Math.max(other.speed ?? 0, 0) * BOID_THREAT_LOOKAHEAD_SECONDS
-    const dx = position.x - other.position.x
-    const dy = (position.y - other.position.y) * 0.55
-    const dz = position.z - other.position.z
-    if (dx * dx + dy * dy + dz * dz >= furthest * furthest) return
-    if (!closestThreatApproach(threatLevelOffset, position, other)) return
+    const at = other.position
+    const dx = x - at.x
+    const dy = (y - at.y) * 0.55
+    const dz = z - at.z
+    if (dx * dx + dy * dy + dz * dz >= furthest * furthest) continue
+    if (other.startles === false || other.id === creature.id) continue
+    const threatPair = other.menace * wariness
+    if (threatPair <= level) continue
+    if (!closestThreatApproach(threatLevelOffset, position, other)) continue
     const proximity = THREE.MathUtils.clamp(1 - threatLevelOffset.length() / reach, 0, 1)
     const candidate = threatPair * proximity * proximity
     if (candidate > level) {
       level = candidate
       if (escapeOut) escapeOut.copy(threatLevelOffset).normalize()
     }
-  })
+  }
   return level
 }
 
 // `speed` is world units per second along `forward`, so other fish can predict where this one
 // is heading. 0 (the default) means "treat it as stationary".
 export function updateFishRegistry(fish, creature, swim, school = null, forward = null, speed = 0, rideHostId = null) {
-  const radius = fishCollisionRadius(creature, swim, school)
-  const species = resolveSpecies(creature)
-  const repulser = creatureRepulsesOthers(species)
-  const boidParams = boidParamsForCreature(creature, swim)
-  const entry = FISH_REGISTRY.get(creature.id)
-  const registryForward = forward?.lengthSq?.() > 0.0001 ? forward : null
-  if (entry) {
-    entry.object = fish
-    entry.position.copy(fish.position)
-    if (registryForward) entry.forward.copy(registryForward)
-    else entry.forward.set(0, 0, -1)
-    entry.radius = radius
-    entry.bodyLength = swim.bodyLengthWU * (creature.size ?? 1)
-    entry.species = creature.species
-    entry.biome = creature.biome
-    entry.schoolId = school?.id ?? null
-    entry.repulsionScale = boidParams.repulsionScale
-    entry.repulser = repulser
-    entry.menace = boidParams.menace
-    entry.startles = boidParams.startles
-    entry.speed = speed
-    entry.rideHostId = rideHostId
-  } else {
-    FISH_REGISTRY.set(creature.id, {
+  let entry = FISH_REGISTRY.get(creature.id)
+  if (!entry) {
+    entry = {
+      id: creature.id,
       // The fish's scene group, read-only: the diver camera raycasts its meshes to track a
       // point on the body in the fish's own frame.
       object: fish,
-      position: fish.position.clone(),
-      forward: registryForward ? registryForward.clone() : new THREE.Vector3(0, 0, -1),
-      radius,
-      bodyLength: swim.bodyLengthWU * (creature.size ?? 1),
-      species: creature.species,
-      biome: creature.biome,
-      schoolId: school?.id ?? null,
-      repulsionScale: boidParams.repulsionScale,
-      repulser,
-      menace: boidParams.menace,
-      startles: boidParams.startles,
+      position: new THREE.Vector3(),
+      forward: new THREE.Vector3(),
       speed,
       rideHostId,
       // Rendered pose, published only by ride hosts, which also overwrite `speed` with their actual travel speed (see updateFishRegistryPose).
@@ -2049,11 +2064,41 @@ export function updateFishRegistry(fish, creature, swim, school = null, forward 
       opacity: 1,
       // Live caudal- or disc-wave state, published only by ride hosts (see updateFishRegistryPose).
       wave: null,
-    })
+    }
+    FISH_REGISTRY.set(creature.id, entry)
   }
-  if (boidParams.menace > 0) THREAT_ENTRIES.set(creature.id, FISH_REGISTRY.get(creature.id))
+  if (entry.creature !== creature || entry.swim !== swim || entry.school !== school) describeRegistryEntry(entry, creature, swim, school)
+  entry.object = fish
+  entry.position.copy(fish.position)
+  if (forward?.lengthSq?.() > 0.0001) entry.forward.copy(forward)
+  else entry.forward.set(0, 0, -1)
+  entry.speed = speed
+  entry.rideHostId = rideHostId
+}
+
+// The part of a registry entry that follows from who the fish is, not from where it is.
+function describeRegistryEntry(entry, creature, swim, school) {
+  const boidParams = boidParamsForCreature(creature, swim)
+  entry.creature = creature
+  entry.swim = swim
+  entry.school = school
+  entry.boidParams = boidParams
+  entry.perceptionRadius = boidPerceptionRadius(creature, swim, boidParams)
+  entry.radius = fishCollisionRadius(creature, swim, school)
+  entry.bodyLength = swim.bodyLengthWU * (creature.size ?? 1)
+  entry.species = creature.species
+  entry.biome = creature.biome
+  entry.schoolId = school?.id ?? null
+  entry.repulsionScale = boidParams.repulsionScale
+  entry.repulser = creatureRepulsesOthers(resolveSpecies(creature))
+  entry.menace = boidParams.menace
+  entry.startles = boidParams.startles
+  entry.threats = null
+  entry.threatsVersion = -1
+  if (boidParams.menace > 0 || THREAT_ENTRIES.has(creature.id)) forgetThreatLists()
+  if (boidParams.menace > 0) THREAT_ENTRIES.set(creature.id, entry)
   else THREAT_ENTRIES.delete(creature.id)
-  if (swim.bodyLengthWU * (creature.size ?? 1) >= BODY_CLEARANCE_MIN_LENGTH) LARGE_BODY_ENTRIES.set(creature.id, FISH_REGISTRY.get(creature.id))
+  if (entry.bodyLength >= BODY_CLEARANCE_MIN_LENGTH) LARGE_BODY_ENTRIES.set(creature.id, entry)
   else LARGE_BODY_ENTRIES.delete(creature.id)
 }
 
@@ -2687,6 +2732,16 @@ function rideRailAt(rail, s) {
  * (`quaternion`), the lift off the skin at the disc (host body lengths), and the tilt slope.
  */
 export function rideAnchorFit(anchor, riderRatio, hitch) {
+  // A clamped rider asks for its own fit several times a frame: skip spelling out the key again.
+  if (anchor.lastRatio === riderRatio && anchor.lastHitch === hitch) return anchor.lastFit
+  const fit = findRideAnchorFit(anchor, riderRatio, hitch)
+  anchor.lastRatio = riderRatio
+  anchor.lastHitch = hitch
+  anchor.lastFit = fit
+  return fit
+}
+
+function findRideAnchorFit(anchor, riderRatio, hitch) {
   const key = `${riderRatio.toFixed(4)}:${hitch.discAheadBodyLengths}:${hitch.contactDropBodyLengths}:${hitch.backProfileKey}`
   let fit = anchor.fits.get(key)
   if (fit) return fit
@@ -2784,6 +2839,21 @@ export function rideAnchorFit(anchor, riderRatio, hitch) {
   }
   anchor.fits.set(key, fit)
   return fit
+}
+
+/**
+ * Work out how this rider lies at every spot of every host it may take in the reserve. Each fit is a
+ * search costing a good part of a millisecond: made as it first looks round for a host, they held up
+ * a frame while the reserve was on show.
+ */
+export function prepareRideFits(rider, riderBodyLength, hitch) {
+  if (!hitch.attaches) return
+  FISH_REGISTRY.forEach((entry, hostId) => {
+    if (hostId === rider.id || entry.biome !== rider.biome) return
+    const hostProfile = rideHostProfile(resolveSpecies(entry))
+    if (!hostProfile || rideHostWeight(hitch, hostProfile) <= 0) return
+    for (const anchor of hostProfile.anchors) rideAnchorFit(anchor, riderBodyLength / entry.bodyLength, hitch)
+  })
 }
 
 /** Express a world pose in `host`'s frame (the inverse of the composition above). */
@@ -3436,7 +3506,7 @@ export function releaseSchoolState(schoolId, schoolState) {
 /** Drop a fish from the neighbour registry on unmount. */
 export function unregisterFish(creatureId) {
   FISH_REGISTRY.delete(creatureId)
-  THREAT_ENTRIES.delete(creatureId)
+  if (THREAT_ENTRIES.delete(creatureId)) forgetThreatLists()
   LARGE_BODY_ENTRIES.delete(creatureId)
 }
 

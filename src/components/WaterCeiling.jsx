@@ -47,6 +47,11 @@ const SUN_SIDE = [SUN_DIRECTION.x, SUN_DIRECTION.z].map(v => v / Math.hypot(SUN_
 // How far beyond the surface a mirrored thing is taken to be when ripples shift its image, WU.
 const MIRROR_DEPTH = 9
 
+// The reflection is a drawing of the scene, so it waits until every animal has moved, however late it
+// was added, and comes just before LightingPipeline.jsx draws the frame. (A turn above 0 stops r3f from
+// drawing by itself, which the Atlas relies on, so only a ceiling with a reflection takes one.)
+const MIRROR_TURN = 0.5
+
 // The sky as the window shows it: pale toward the horizon, bluer overhead, a few soft clouds, and
 // the sun. `roughness` is the spread of the ripples too fine to draw: they smear the sun's image
 // wider and dimmer by the same measure.
@@ -157,7 +162,7 @@ export default function WaterCeiling({ seed = 0, water = OCEAN_WATER, reflection
     // world position and don't move with it.
     mesh.current?.position.set(camera.position.x, SURFACE_PLANE_Y, camera.position.z)
     mirror?.update(gl, scene, camera)
-  })
+  }, mirror ? MIRROR_TURN : 0)
 
   return (
     <mesh ref={mesh} rotation={[-Math.PI / 2, 0, 0]} material={ceiling.material} raycast={() => null} frustumCulled={false} renderOrder={-1}>

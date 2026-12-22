@@ -26,15 +26,15 @@ class OcclusionNode extends Node {
     return 'OcclusionNode'
   }
 
-  // `depthNode`: the scene pass's depth. `scale`: size against the screen. `slices` x `steps` x 2
-  // depth reads a pixel. `radius`: a uniform, WU.
-  constructor(depthNode, camera, { scale, slices, steps, radius }) {
+  // `depthNode`: the scene pass's depth. `radius`: a uniform, WU.
+  constructor(depthNode, camera, { radius }) {
     super('vec4')
     this.updateBeforeType = NodeUpdateType.FRAME
     this.depthNode = depthNode
-    this.scale = scale
-    this.slices = slices
-    this.steps = steps
+    this.active = true
+    this.scale = 0.5
+    this.slices = uniform(3, 'int')
+    this.steps = uniform(6, 'int')
     this.camera = camera
     this.radius = radius
     this.projectionInverse = uniform(camera.projectionMatrixInverse)
@@ -54,6 +54,14 @@ class OcclusionNode extends Node {
     this.blurMaterial.name = 'Occlusion_blur'
   }
 
+  // `scale`: size against the screen. `slices` x `steps` x 2 depth reads a pixel. None of them builds
+  // a shader, so they can change while a reserve is on show.
+  setDetail({ scale, slices, steps }) {
+    this.scale = scale
+    this.slices.value = slices
+    this.steps.value = steps
+  }
+
   setSize(width, height) {
     const w = Math.max(1, Math.round(width * this.scale))
     const h = Math.max(1, Math.round(height * this.scale))
@@ -62,6 +70,7 @@ class OcclusionNode extends Node {
   }
 
   updateBefore({ renderer }) {
+    if (!this.active) return
     renderer.getDrawingBufferSize(bufferSize)
     this.setSize(bufferSize.x, bufferSize.y)
     rendererState = RendererUtils.resetRendererState(renderer, rendererState)
@@ -100,6 +109,8 @@ class OcclusionNode extends Node {
       const base = ivec2(uv().mul(size).sub(0.5)).toConst()
       const texel = base.toVar()
       const depth = load(base).toVar()
+      const slices = float(this.slices).toConst()
+      const steps = float(this.steps).toConst()
       for (const offset of [ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)]) {
         const near = load(base.add(offset)).toConst()
         If(near.lessThan(depth), () => {
@@ -134,8 +145,8 @@ class OcclusionNode extends Node {
         const jitter = float(cell.y.sub(cell.x).bitAnd(3)).add(0.5).div(4).toConst()
 
         const open = float(0).toVar()
-        Loop({ start: int(0), end: int(this.slices), type: 'int', condition: '<', name: 'slice' }, ({ slice }) => {
-          const angle = float(slice).add(turn).mul(Math.PI / this.slices).toConst()
+        Loop({ start: int(0), end: this.slices, type: 'int', condition: '<', name: 'slice' }, ({ slice }) => {
+          const angle = float(slice).add(turn).mul(float(Math.PI).div(slices)).toConst()
           const direction = vec3(cos(angle), sin(angle), 0).toConst()
           const along = direction.sub(v.mul(dot(direction, v))).toConst()
           const axis = normalize(cross(along, v)).toConst()
@@ -147,8 +158,8 @@ class OcclusionNode extends Node {
           const horizon = lowest.toVar()
           const stride = vec2(direction.x, direction.y.negate()).mul(reach).toConst()
 
-          Loop({ start: int(0), end: int(this.steps), type: 'int', condition: '<', name: 'stepIndex' }, ({ stepIndex }) => {
-            const t = float(stepIndex).add(jitter).div(this.steps).toVar()
+          Loop({ start: int(0), end: this.steps, type: 'int', condition: '<', name: 'stepIndex' }, ({ stepIndex }) => {
+            const t = float(stepIndex).add(jitter).div(steps).toVar()
             t.mulAssign(t)
             // Never the point's own texel.
             const offset = stride.mul(t.add(0.012)).toConst()
@@ -170,7 +181,7 @@ class OcclusionNode extends Node {
           const arc = h => cosN.add(h.mul(2).mul(sinN)).sub(cos(h.mul(2).sub(tilt))).mul(0.25)
           open.addAssign(share.mul(arc(h0).add(arc(h1))))
         })
-        result.assign(vec4(clamp(open.div(this.slices), 0, 1), distance, 0, 1))
+        result.assign(vec4(clamp(open.div(slices), 0, 1), distance, 0, 1))
       })
       return result
     })()

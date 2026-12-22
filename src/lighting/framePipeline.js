@@ -1,8 +1,8 @@
 import { BlendMode, HalfFloatType, MaterialBlending, RenderPipeline } from 'three/webgpu'
 import {
-  Fn, cameraPosition, luminance, min, mix, mrt, output, pass, positionWorld, smoothstep, uniform, uv, vec3, vec4,
+  Fn, If, cameraPosition, luminance, min, mix, mrt, output, pass, positionWorld, smoothstep, uniform, uv, vec3, vec4,
 } from 'three/tsl'
-import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js'
+import BloomNode from 'three/examples/jsm/tsl/display/BloomNode.js'
 import { surfaceShare, waterTransmittance } from '../utils/heightFog.js'
 import { AmbientSplitLighting, ambientLight } from './ambientSplit.js'
 import { finish } from './finish.js'
@@ -11,8 +11,9 @@ import { occlusion } from './occlusion.js'
 // How the scene becomes a frame (docs/lighting.md): drawn once, multisampled, as light; then contact
 // shade, glow and the screen's colours, all in one full-screen draw at the end.
 //
-// The step (quality.js) decides what is in that last draw. A look's settings are uniforms, so
-// changing reserves rebuilds no shaders.
+// Everything the first step (quality.js) asks for is built once, and a lower step only switches parts
+// of it off or down. A look's settings are uniforms too. So neither another step nor another reserve
+// builds shaders: a step changes in the middle of a dive, where building them froze the picture.
 
 // Without the split there is only the whole colour to darken, sun included, so shade is held back.
 const UNSPLIT_SHARE = 0.6
@@ -21,7 +22,18 @@ const UNSPLIT_SHARE = 0.6
 // patch of the screen.
 const GLINT_LIMIT = 2
 
-export function createFramePipeline(renderer, scene, camera, { samples, split }) {
+// Glow whose dozen small draws can be left out.
+class Glow extends BloomNode {
+  active = true
+
+  updateBefore(frame) {
+    if (this.active) super.updateBefore(frame)
+  }
+}
+
+// `most`: the first, dearest step of the list in use.
+export function createFramePipeline(renderer, scene, camera, most) {
+  const { samples, split } = most
   const scenePass = pass(scene, camera, { samples, type: HalfFloatType })
   if (split) {
     scenePass.lighting = new AmbientSplitLighting()
@@ -38,6 +50,7 @@ export function createFramePipeline(renderer, scene, camera, { samples, split })
   const uniforms = {
     occlusionRadius: uniform(4),
     occlusionStrength: uniform(1),
+    occlusionOn: uniform(1),
     bloomStrength: uniform(0),
     bloomSurface: uniform(1),
     bloomSolid: uniform(3),
@@ -55,39 +68,54 @@ export function createFramePipeline(renderer, scene, camera, { samples, split })
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
-  let effects = []
+  let shade = null
+  let glow = null
+  let built = false
 
-  function setStep(step) {
-    for (const effect of effects) effect.dispose()
-    effects = []
-    scenePass.setResolutionScale(step.resolution)
+  function build() {
+    built = true
     let color = light.rgb
-    if (step.occlusion) {
-      const { scale, slices, steps } = step.occlusion
-      const shade = occlusion(depth, camera, { scale: scale * step.resolution, slices, steps, radius: uniforms.occlusionRadius })
-      effects.push(shade)
-      const distance = scenePass.getViewZNode().negate().toVar()
-      const open = shade.sample(distance).pow(uniforms.occlusionStrength)
-      color = split
-        ? color.sub(scenePass.getTextureNode('ambient').rgb.mul(open.oneMinus())).max(0)
-        // Shade fades with distance as the water hides everything else.
-        : color.mul(mix(1, open, waterTransmittance(distance).g.mul(UNSPLIT_SHARE)))
+    if (most.occlusion) {
+      shade = occlusion(depth, camera, { radius: uniforms.occlusionRadius })
+      color = Fn(() => {
+        const lit = light.rgb.toVar()
+        If(uniforms.occlusionOn.greaterThan(0), () => {
+          const distance = scenePass.getViewZNode().negate().toVar()
+          const open = shade.sample(distance).pow(uniforms.occlusionStrength)
+          lit.assign(split
+            ? lit.sub(scenePass.getTextureNode('ambient').rgb.mul(open.oneMinus())).max(0)
+            // Shade fades with distance as the water hides everything else.
+            : lit.mul(mix(1, open, waterTransmittance(distance).g.mul(UNSPLIT_SHARE))))
+        })
+        return lit
+      })()
     }
-    if (step.bloom) {
-      const glow = bloom(glowing(), 1, 0.5, 0)
+    if (most.bloom) {
+      glow = new Glow(glowing(), 1, 0.5, 0)
       glow.setResolutionScale(0.5)
-      effects.push(glow)
       color = color.add(glow.rgb.mul(uniforms.bloomStrength))
     }
     pipeline.outputNode = finish(color, uniforms)
     pipeline.needsUpdate = true
   }
 
+  function setStep(step) {
+    if (!built) build()
+    scenePass.setResolutionScale(step.resolution)
+    if (shade) {
+      shade.active = Boolean(step.occlusion)
+      uniforms.occlusionOn.value = shade.active ? 1 : 0
+      if (shade.active) shade.setDetail({ ...step.occlusion, scale: step.occlusion.scale * step.resolution })
+    }
+    if (glow) glow.active = step.bloom
+  }
+
   // `occlusion` and `post` of a look (data/lightingLooks.js).
-  function setLook({ occlusion: shade = {}, post = {} } = {}) {
-    uniforms.occlusionRadius.value = shade.radius ?? 4
-    uniforms.occlusionStrength.value = shade.strength ?? 1
-    uniforms.bloomStrength.value = post.bloom?.strength ?? 0
+  function setLook({ occlusion: contact = {}, post = {} } = {}) {
+    uniforms.occlusionRadius.value = contact.radius ?? 4
+    uniforms.occlusionStrength.value = contact.strength ?? 1
+    // Left out, the glow's last picture is still there, and must count for nothing.
+    uniforms.bloomStrength.value = glow?.active ? post.bloom?.strength ?? 0 : 0
     uniforms.bloomSurface.value = post.bloom?.surface ?? 1
     uniforms.bloomSolid.value = post.bloom?.solid ?? 3
     uniforms.contrast.value = post.contrast ?? 1
@@ -99,7 +127,9 @@ export function createFramePipeline(renderer, scene, camera, { samples, split })
     setLook,
     render: () => pipeline.render(),
     dispose() {
-      for (const effect of effects) effect.dispose()
+      built = false
+      shade?.dispose()
+      glow?.dispose()
       scenePass.dispose()
       pipeline.dispose()
     },

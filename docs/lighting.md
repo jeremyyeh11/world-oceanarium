@@ -39,6 +39,11 @@ Water colours are given as wanted on the screen: `heightFog.js` works back throu
   multisampling as linear light; then contact shade, glow, ACES tone mapping, a light grade and
   dither happen in one last full-screen draw. The soft light is kept in a second buffer
   (`ambientSplit.js`), so contact shade never dims direct sun. Phones shade the whole colour, less.
+- **Placing the scene** — `src/lighting/placedScene.js`. The scene is drawn up to three times a frame
+  (reflection, shadow map, picture) but walked only once: after every animal has moved, `placeScene`
+  works out where everything stands and lists what there is to draw, and all three use that. So
+  nothing in a tank may move, appear or disappear between a frame's first drawing and its last.
+  Move things in a `useFrame` with no priority; the reflection runs at 0.5 and the frame at 1.
 - **Light shafts and marine snow** — `src/components/UnderwaterFX.jsx`. A tank's
   `lighting.godRays: false` leaves the shafts out: The Reefs and The Shallows do.
 
@@ -55,26 +60,37 @@ change between reserves should be uniforms, or each change builds shaders again.
 
 | | high | lite |
 | --- | --- | --- |
-| Shadow map | 2048, every 2nd frame | 1024, every 3rd frame |
+| Shadow map | 2048, every frame | 1024, every 3rd frame |
 | Contact shade | half size, 36 reads, separate soft light | quarter size, 12 reads |
-| Glow, mirrored reef | yes | no |
+| Glow | yes | no |
+| Mirrored reef | every frame | no |
 
-Each has four steps, 0 to 3 (`QUALITY` in `src/lighting/quality.js`). The table is step 0, and a
-governor picks between them:
+Each is a list of steps (`QUALITY` in `src/lighting/quality.js`). The table is step 0, and a governor
+picks between them:
 
-- Step 1 has less contact shade and no glow (`high`), or no contact shade (`lite`).
-- Step 2 has no contact shade and no mirrored reef, redraws the shadow map every 4th frame and draws
-  the scene at 0.8 of its size.
-- Step 3 redraws it every 6th frame and draws at 0.65. Shadows then lag a little behind the animals.
+| high | lite | |
+| --- | --- | --- |
+| 1 | | The shadow map and the mirrored reef are redrawn every 2nd frame, in turn. |
+| 2 | 1 | Less contact shade and no glow (`high`), or no contact shade (`lite`). |
+| 3 | 2 | No contact shade and no mirrored reef, the shadow map every 4th frame, the scene at 0.8 of its size. |
+| 4 | 3 | The shadow map every 6th frame, the scene at 0.65 of its size. |
 
-It moves down after two 2-second windows in a row averaging over 19 ms a frame, without each window's
-longest tenth, so a few held-up frames as files load do not count. Nor do sudden gaps over 250 ms, or
+Animals move every frame, so a shadow redrawn less often follows them in small jerks. That is why the
+first `high` step redraws everything, and why its step 1 gives up nothing else: a still picture is the
+same. It costs 0.3 to 1.2 ms of processor time a frame (most in The Reefs), so it is the first thing to
+go when something else keeps the computer busy: as soon as 3 frames in 100 miss their turn, over a 2-second
+window. It is tried only once more.
+
+Otherwise the governor moves down after two 2-second windows in a row averaging over 19 ms a frame,
+without each window's longest tenth, so a few held-up frames as files load do not count. Nor do sudden gaps over 250 ms, or
 frames drawn behind the loading screen. It tries one step back up after half a minute of quick
 frames, and stops trying once a climb does not last. If the lowest step did not make frames at least
-10% shorter, the graphics card was not the cause and step 0 returns for good.
+10% shorter, the graphics card was not the cause and step 0 returns for good (`high`: step 1).
 
-The mirrored reef is redrawn every 2nd frame, on the frames the shadow map is not (`redraws`).
-Keep the scene itself the same in every step, or each change builds all its shaders again.
+No step builds shaders: a change comes in the middle of a dive, and building them froze the picture for
+70 to 180 ms. `framePipeline.js` builds everything step 0 asks for, once, and the other steps only
+switch parts off or turn uniforms down. So keep the scene itself the same in every step, and ask for
+nothing in a lower step that step 0 leaves out.
 
 ## Checking
 
@@ -92,5 +108,17 @@ frame, two runs each. Another program used the graphics card on and off, so runs
 | The Reefs | 4.4–7.3 | 15.3–15.4 |
 | The Shallows | 3.5–5.4 | 6.5–7.4 |
 | The Open Sea | 5.6 | 9.0–9.3 |
+
+JavaScript a frame, `v0.53.0-dev_1` against `dev_2`: 1563 × 1309, optimised build, WebGPU, mean of the
+10-second runs in which the processor was otherwise free.
+
+| | dev_1 | dev_2 |
+| --- | --- | --- |
+| The Reefs | 7.1 ms | 6.5 ms |
+| The Shallows | 6.0 ms | 6.6 ms (one run) |
+| The Open Sea | 9.5 ms | 7.3 ms |
+
+`dev_2` also redraws shadows and reflections every frame, which uses up the saving in The Shallows. In
+both, a program that fills the processor (a Blender render) makes frames miss their turn.
 
 No physical phone has been measured.

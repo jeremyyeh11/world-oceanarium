@@ -120,6 +120,8 @@ import {
   swimBoundaryContactMask,
   swimBounds,
   swimXRangeAtZ,
+  halfXAt,
+  prepareRideFits,
   threatLevelAt,
   giveWaySlot,
   turnRateForCreature,
@@ -413,6 +415,12 @@ const ridePoseQuaternion = new THREE.Quaternion()
 const rideBlendQuaternion = new THREE.Quaternion()
 const targetLookQuaternion = new THREE.Quaternion()
 const finFlutterEuler = new THREE.Euler()
+const finFlutterQuaternion = new THREE.Quaternion()
+// The pose being worked out for a fish. Every write to an object's own quaternion also works out its
+// Euler angles, so the steps are taken here and the fish is handed the result once.
+const pose = new THREE.Quaternion()
+const poseMatrix = new THREE.Matrix4()
+const roll = new THREE.Vector3(0, 0, 1)
 const bankQuaternion = new THREE.Quaternion()
 const tempScale = new THREE.Vector3()
 const cullProjection = new THREE.Vector3()
@@ -482,6 +490,15 @@ function pointInSwimBounds(point, bounds, bodyLength = 0) {
   if (point.x < xMin || point.x > xMax) return false
   return point.y >= seabedHeightAt(point.x, point.z) + seabedPad(bodyLength)
 }
+
+// The rotation that turns local Z along `forward` (`sign` 1) or against it (-1), as Object3D.lookAt
+// would: a fish stands in groups that never move, so there are no parents to ask.
+function lookAlong(out, position, forward, sign) {
+  lookTarget.copy(position).addScaledVector(forward, sign)
+  return out.setFromRotationMatrix(poseMatrix.lookAt(lookTarget, position, up))
+}
+
+const between = (rand, range) => THREE.MathUtils.lerp(range[0], range[1], rand())
 
 // Sardine LOD with hysteresis: which instanced level (or null for the detailed model) a sardine
 // at `distanceToCamera` should use, given the level it is on now.
@@ -995,7 +1012,7 @@ function flutterProceduralFins(fins, config, clock, phaseOffset, speed01, burst0
       fin.side * Math.sin(finPhase * 0.7 + 0.6) * stroke * 0.55,
       fin.side * Math.sin(finPhase + 1.2) * stroke,
     ))
-    fin.mesh.quaternion.copy(fin.baseQuaternion).multiply(scratchQuat)
+    fin.mesh.quaternion.copy(finFlutterQuaternion.copy(fin.baseQuaternion).multiply(scratchQuat))
   })
 }
 
@@ -1059,6 +1076,32 @@ function applyMeshLengthVariation(root, proceduralAnimation, amount01) {
   return owned
 }
 
+// Only a procedural model's separate fins move about in it; the swimming itself is in the shader.
+// Its other parts keep the matrices they have, instead of making them again every frame.
+function restStillParts(object, model, fins) {
+  if (!model?.proceduralAnimation) return
+  const moving = new Set(fins.map(fin => fin.mesh))
+  object.traverse(part => {
+    if (moving.has(part) || part.isBone) return
+    part.updateMatrix()
+    part.matrixAutoUpdate = false
+  })
+}
+
+// Plays a model's authored clips. Apart from FishModel because few models have any, and each player
+// is one more thing to run every frame.
+function ClipPlayer({ clips, object, model, animation, animationVariation, activeActionRef }) {
+  const { actions } = useAnimations(clips, object)
+  useEffect(() => {
+    if (model?.layeredAnimations) {
+      playLayeredModelAction(actions, activeActionRef, model, animation, animationVariation)
+      return
+    }
+    playModelAction(actions, activeActionRef, model, animation, animationVariation)
+  }, [actions, model, animation, animationVariation, activeActionRef])
+  return null
+}
+
 function FishModel({ model, animation = 'idle', animationVariation, animationSpeedScaleRef = null, curveDeformInputRef = null, waveOutRef = null, debugSimulationSpeed = 1, rim = null, lodDebugColor = null }) {
   const gltf = useGLTF(model.path)
   const meshLength01 = animationVariation?.meshLength01
@@ -1080,7 +1123,6 @@ function FishModel({ model, animation = 'idle', animationVariation, animationSpe
     () => collectProceduralFinFollow(object, proceduralFinMeshes, model?.proceduralAnimation),
     [object, proceduralFinMeshes, model],
   )
-  const { actions } = useAnimations(animations, object)
   const activeActionRef = useRef(null)
   const motionRef = useRef(null)
   const spineMorphs = useMemo(() => collectSpineMorphs(object, model?.proceduralAnimation), [object, model])
@@ -1095,6 +1137,8 @@ function FishModel({ model, animation = 'idle', animationVariation, animationSpe
     postAdditiveQuaternions: [],
     hasPreviousAdditive: [],
   })
+
+  useLayoutEffect(() => restStillParts(object, model, proceduralFinMeshes), [object, model, proceduralFinMeshes])
 
   // Before the first frame draws it, so the model's own materials are never compiled.
   useLayoutEffect(() => {
@@ -1347,15 +1391,6 @@ function FishModel({ model, animation = 'idle', animationVariation, animationSpe
     }
   })
 
-  useEffect(() => {
-    if (model?.proceduralAnimation) return
-    if (model?.layeredAnimations) {
-      playLayeredModelAction(actions, activeActionRef, model, animation, animationVariation)
-      return
-    }
-    playModelAction(actions, activeActionRef, model, animation, animationVariation)
-  }, [actions, model, animation, animationVariation])
-
   return (
     <group
       scale={model.scale ?? 1}
@@ -1363,6 +1398,9 @@ function FishModel({ model, animation = 'idle', animationVariation, animationSpe
       position={model.position ?? [0, 0, 0]}
     >
       <primitive object={object} />
+      {animations.length > 0 && (
+        <ClipPlayer clips={animations} object={object} model={model} animation={animation} animationVariation={animationVariation} activeActionRef={activeActionRef} />
+      )}
     </group>
   )
 }
@@ -1436,6 +1474,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   // set has an odd count in a biome/depthZone (e.g. a paired mahi died), not on the even
   // static/dev set.
   const isSoloAgent = Boolean(species) && !isSchooling
+  const isMola = useMemo(() => isMolaCreature(creature), [creature])
   const debugVisibility = useMemo(
     () => debugOverlayVisibility(debugLayers),
     [debugLayers],
@@ -1453,7 +1492,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   }, [pairFollow, isGroupFollower, species])
   const steersByRide = Boolean(hitchhiker || pairFollow)
   // Reef-associated species hang around the rocks: hover, peck and shelter (reefBehavior.js).
-  const reefConfig = useMemo(() => (isSoloAgent && !isMolaCreature(creature) ? reefProfile(species) : null), [isSoloAgent, species, creature])
+  const reefConfig = useMemo(() => (isSoloAgent && !isMola ? reefProfile(species) : null), [isSoloAgent, species, isMola])
   const reefRef = useRef(null)
   if (!reefRef.current) reefRef.current = createReefState()
   const reefPendingRetry = useRef(false)
@@ -1470,7 +1509,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   // `goalPick: 'across'`: the side of its heading the last goal lay on, so the next turns the other way.
   const goalSide = useRef(0)
   const nextAgentRetargetAt = useRef(0)
-  const agentStatus = useRef('cruise')
   const agentBehavior = useRef(null)
   const agentBehaviorStartedAt = useRef(0)
   const agentBehaviorDistance = useRef(0)
@@ -1703,7 +1741,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     boundaryContacts.current = 0
     boundaryTurnSide.current = (hashString(`${creature.id ?? creature.species}:boundary-turn`) & 1) === 0 ? -1 : 1
     nextAgentRetargetAt.current = 0
-    agentStatus.current = 'cruise'
     agentBehavior.current = null
     agentBehaviorStartedAt.current = 0
     agentBehaviorDistance.current = 0
@@ -1759,10 +1796,12 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [motion])
 
+  // Drawing the fish again only matters to a model that plays clips: a procedural one takes its
+  // movement from the frame loop.
   const playAnimation = (name) => {
     if (animationRef.current === name) return
     animationRef.current = name
-    setAnimation(name)
+    if (!model?.proceduralAnimation) setAnimation(name)
   }
 
   const playSwimSfx = (type, intensity, now) => {
@@ -1777,6 +1816,24 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       schooling: isSchooling,
     })
   }
+
+  const bodyLength = creatureBodyLength(creature, swim)
+  const moves = useMemo(() => ({
+    cruise: resolveMoveAnimation(model, 'cruise'),
+    drift: resolveMoveAnimation(model, 'drift'),
+    burst: resolveMoveAnimation(model, 'burst'),
+    turnLeft: resolveMoveAnimation(model, 'turnLeft'),
+    turnRight: resolveMoveAnimation(model, 'turnRight'),
+  }), [model])
+  const feeding = useMemo(() => {
+    const config = model?.proceduralAnimation?.feeding
+    return config ? { ...FEEDING_DEFAULTS, ...config } : null
+  }, [model])
+  const rideSpeeds = useMemo(() => ({
+    idle: motion.idleSpeed * organicMotion.speedScale,
+    burst: motion.burstSpeed * organicMotion.speedScale,
+  }), [motion, organicMotion])
+  const rideFitsPrepared = useRef(false)
 
   useFrame(({ clock, camera }, rawDelta) => {
     const fish = ref.current
@@ -1842,7 +1899,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
 
     const stationSpeedScale = isSchooling
       ? THREE.MathUtils.clamp(
-        1 + (swim.schoolStationGain ?? SCHOOL_STATION_GAIN) * stationError.current / Math.max(0.001, creatureBodyLength(creature, swim)),
+        1 + (swim.schoolStationGain ?? SCHOOL_STATION_GAIN) * stationError.current / Math.max(0.001, bodyLength),
         swim.schoolStationSpeedRange?.[0] ?? SCHOOL_STATION_RANGE[0],
         swim.schoolStationSpeedRange?.[1] ?? SCHOOL_STATION_RANGE[1],
       )
@@ -1853,10 +1910,14 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     // At a rock, a reef fish finishes what it is doing before it rejoins its mate or takes up
     // with a host.
     const reefAtRock = Boolean(reefConfig) && reefOwnsPose(reefRef.current)
+    // On its first frame, which a reserve draws behind the loading screen.
+    if (hitchhiker && !rideFitsPrepared.current) {
+      rideFitsPrepared.current = true
+      prepareRideFits(creature, bodyLength, hitchhiker)
+    }
     if (steersByRide && hasFollowPosition.current) {
-      const rideSpeeds = { idle: motion.idleSpeed * organicMotion.speedScale, burst: motion.burstSpeed * organicMotion.speedScale }
       if (pairFollow && pairBond && !reefAtRock) {
-        advancePairFollow(ride, creature, pairFollow, pairBond, creatureBodyLength(creature, swim), now, fish.position, rideSpeeds, rideRand.current)
+        advancePairFollow(ride, creature, pairFollow, pairBond, bodyLength, now, fish.position, rideSpeeds, rideRand.current)
       }
       if (hitchhiker && ride.stage !== 'pair' && !(reefAtRock && ride.stage === 'free')) {
         ridePoseQuaternion.copy(fish.quaternion)
@@ -1865,7 +1926,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           ride,
           creature,
           hitchhiker,
-          creatureBodyLength(creature, swim),
+          bodyLength,
           now,
           fish.position,
           ridePoseQuaternion,
@@ -1893,9 +1954,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       0.08,
       motion.idleSpeed + Math.sin(now / motion.idlePeriod + motion.bobPhase) * motion.idleDrift,
     ) * (1 + SCHOOL_ALARM_SPEED_BOOST * schoolAlarm) * stationSpeedScale
-    const driftMove = resolveMoveAnimation(model, 'drift')
+    const driftMove = moves.drift
     const hasDriftMove = swim.driftEnabled && Boolean(
-      model?.moveset?.drift && driftMove !== resolveMoveAnimation(model, 'cruise'),
+      model?.moveset?.drift && driftMove !== moves.cruise,
     )
     const isActionMoveActive = now >= actionSpeedStartAt.current && now < actionSpeedUntil.current
     // An alarmed fish does not settle into a slow glide.
@@ -1904,21 +1965,18 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       ? 1 + organicNoise.current.longitudinal * (swim.schoolFormation.driftStrength ?? 0)
       : 1
     // Feeding passes: the next one is scheduled from the fish's first frame, never at once.
-    const feeding = model?.proceduralAnimation?.feeding
     let isFeeding = false
     if (feeding) {
-      const config = { ...FEEDING_DEFAULTS, ...feeding }
-      const between = (range) => THREE.MathUtils.lerp(range[0], range[1], feedingRand.current())
-      if (feedingNextAt.current === null) feedingNextAt.current = now + between(config.interval)
+      if (feedingNextAt.current === null) feedingNextAt.current = now + between(feedingRand.current, feeding.interval)
       if (now >= feedingNextAt.current) {
-        feedingUntil.current = now + between(config.duration)
-        feedingNextAt.current = feedingUntil.current + between(config.interval)
+        feedingUntil.current = now + between(feedingRand.current, feeding.duration)
+        feedingNextAt.current = feedingUntil.current + between(feedingRand.current, feeding.interval)
       }
       isFeeding = now < feedingUntil.current
     }
     let targetVelocity = isActionMoveActive ? actionSpeedTarget.current : (isDrifting ? motion.driftSpeed : idleVelocity * individualPace)
     // Turns and drifts slow down too (a turn sets its own speed); only an escape does not.
-    if (isFeeding && now >= startleUntil.current) targetVelocity *= feeding.speedScale ?? FEEDING_DEFAULTS.speedScale
+    if (isFeeding && now >= startleUntil.current) targetVelocity *= feeding.speedScale
     const escaping = now < startleUntil.current
     let velocityResponse = isActionMoveActive ? (escaping ? THREAT_STARTLE_VELOCITY_RESPONSE : 8) : (isDrifting ? 1.2 : 2.4)
     if (riding) {
@@ -2045,7 +2103,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       if (currentForward.lengthSq() < 0.0001) currentForward.set(0, 0, -1)
       currentForward.normalize()
 
-      const bodyLength = creatureBodyLength(creature, swim)
       if (surfacing) {
         const active = advanceTurtleSurfacing(surfacing.state, swim.surfacing, now, position, currentForward,
           bodyLength, swimBounds(creature.depthZone, swim, size), surfacing.rand)
@@ -2219,7 +2276,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       }
 
       if (!agentBehavior.current && now >= nextAgentRetargetAt.current && !reefPendingRetry.current) {
-        const usesDepthResidency = isMolaCreature(creature)
+        const usesDepthResidency = isMola
         const forceSunBask = usesDepthResidency && sunBaskQueued.current
         const canSunBask = usesDepthResidency
           && (forceSunBask || (now - lastSunBaskAt.current >= MOLA_SUN_BASK_COOLDOWN
@@ -2371,7 +2428,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       tangent.normalize()
 
       const bounds = reefVisitBounds(swimBounds(creature.depthZone, swim, creature.size ?? 1), swim, agentBehavior.current, reefRef.current)
-      const schoolSoftWall = Math.max(SCHOOL_SOFT_WALL_MIN, creatureBodyLength(creature, swim) * (swim.schoolSoftWallBodyLengths ?? SCHOOL_SOFT_WALL_BODY_LENGTHS))
+      const schoolSoftWall = Math.max(SCHOOL_SOFT_WALL_MIN, bodyLength * (swim.schoolSoftWallBodyLengths ?? SCHOOL_SOFT_WALL_BODY_LENGTHS))
       const sunBaskHolding = agentBehavior.current?.type === 'sun-bask' && agentBehavior.current.stage === 'hold'
       if (sunBaskHolding) {
         boundaryContacts.current = 0
@@ -2492,7 +2549,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
                 : 0
               const gz = Math.min(Math.max(gm, horizontalFit + turnRoom), (bounds.zMax - bounds.zMin) * 0.5)
               schoolState.goal.z = THREE.MathUtils.clamp(schoolState.goal.z, bounds.zMin + gz, bounds.zMax - gz)
-              const goalHalfX = swimXRangeAtZ(bounds, schoolState.goal.z).xMax
+              const goalHalfX = halfXAt(bounds, schoolState.goal.z)
               const gx = Math.min(Math.max(gm, horizontalFit + turnRoom), goalHalfX)
               schoolState.goal.x = THREE.MathUtils.clamp(schoolState.goal.x, -goalHalfX + gx, goalHalfX - gx)
             }
@@ -2541,7 +2598,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           const horizontalReach = Math.max(0.001, schoolFormationHorizontalHalfExtent(school, creature) * packing)
           const slotX = (hz * schoolOffset.lateral + hx * schoolOffset.longitudinal) * packing
           const slotZ = (-hx * schoolOffset.lateral + hz * schoolOffset.longitudinal) * packing
-          const centroidHalfX = swimXRangeAtZ(bounds, schoolState.centroid.z).xMax
+          const centroidHalfX = halfXAt(bounds, schoolState.centroid.z)
           const roomX = slotX > 0
             ? centroidHalfX - schoolSoftWall - schoolState.centroid.x
             : schoolState.centroid.x + centroidHalfX - schoolSoftWall
@@ -2803,7 +2860,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
 
         // Species-shaped clamps on the shared swim bounds.
         let soloWallContacts = false
-        if (isMolaCreature(creature)) {
+        if (isMola) {
           boundaryContacts.current = 0
           // The mola's authored targets (front excursions, sun-bask approach) extend past the
           // shared zMax, so its forward wall sits where those targets end. The rear stays soft:
@@ -2907,7 +2964,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         // shared bounds, retargets, and fades back in. While the follow cam is on it, recovery
         // is deferred and the cam is asked to let go instead (a teleport under the camera reads
         // as a glitch).
-        if (isMolaCreature(creature)) {
+        if (isMola) {
           const deepExit = isMolaDeepZExit(fish.position, bounds, bodyLength)
           if (zoomActive && selected && deepExit && now - lastFollowRecoveryExitAt.current > 1.0) {
             lastFollowRecoveryExitAt.current = now
@@ -2938,23 +2995,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       tangent.subVectors(fish.position, previousPosition.current)
       if (tangent.lengthSq() > 0.000001) tangent.normalize()
       else tangent.copy(agentMoveDirection)
-    }
-
-    // Unpaired members of schooling species also run this solo behaviour path.
-    // Observed status must not depend on the old world-label eligibility.
-    if (isSoloAgent) {
-      const behavior = agentBehavior.current
-      agentStatus.current = ride.stage === 'pair'
-        ? `pair → ${pairFollow?.leaderId}${ride.hostId != null ? ` (follow → ${ride.hostId})` : ''}`
-        : hitchhiker && ride.stage !== 'free'
-        ? `${hitchhiker.attaches ? `ride ${ride.stage}` : 'follow'}${ride.hostId != null ? ` → ${ride.hostId}${ride.anchorIndex >= 0 ? ` #${ride.anchorIndex}` : ''}` : ''}`
-        : (behavior?.type === 'surface'
-          ? `surface ${surfacing.state.stage}`
-          : behavior?.type === 'sun-bask'
-          ? `sun-bask ${behavior.stage}`
-          : behavior?.type === 'reef'
-            ? `reef ${reefRef.current.mode} ${reefRef.current.stage}${reefRef.current.siteKind !== 'rock' ? ` ${reefRef.current.siteKind}${reefRef.current.siteAim === 'crown' ? ' crown' : ''}` : ''}${reefRef.current.stage === 'peck' ? ` ${reefRef.current.peckPhase} ×${reefRef.current.pecksLeft}` : ''}`
-            : (behavior?.type ?? 'choose-behavior'))
     }
 
     updateFishRegistry(fish, creature, swim, school, desiredDirection.current, registrySpeed, steersByRide ? ride.hostId : null)
@@ -3136,7 +3176,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         speedLabelRef.current.visible = visibility.heading
       }
       if (nameLabelRef.current) {
-        nameLabelRef.current.position.copy(fish.position).addScaledVector(up, creatureBodyLength(creature, swim) * 0.16 + 0.045)
+        nameLabelRef.current.position.copy(fish.position).addScaledVector(up, bodyLength * 0.16 + 0.045)
         nameLabelRef.current.lookAt(camera.position)
         // World-space text shrinks with distance, so far-off labels became unreadable.
         // Scale ~linearly with camera distance to hold a roughly constant on-screen size,
@@ -3148,7 +3188,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     }
 
     if (model) {
-      const smoothMolaLookAt = isSoloAgent && isMolaCreature(creature)
+      const smoothMolaLookAt = isSoloAgent && isMola
       const currentLookBehaviorKey = smoothMolaLookAt
         ? `${agentBehavior.current?.type ?? 'idle'}:${agentBehavior.current?.stage ?? agentBehavior.current?.completion ?? 'none'}`
         : ''
@@ -3157,10 +3197,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         lookBehaviorTransitionStartedAt.current = now
       }
 
-      fish.up.copy(up)
-      lookTarget.copy(fish.position).addScaledVector(pitchedForward, -1)
-      fish.lookAt(lookTarget)
-      targetLookQuaternion.copy(fish.quaternion)
+      lookAlong(targetLookQuaternion, fish.position, pitchedForward, -1)
       if (!hasBaseLookQuaternion.current) {
         baseLookQuaternion.current.copy(targetLookQuaternion)
         hasBaseLookQuaternion.current = true
@@ -3180,7 +3217,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       } else {
         baseLookQuaternion.current.copy(targetLookQuaternion)
       }
-      fish.quaternion.copy(baseLookQuaternion.current)
+      pose.copy(baseLookQuaternion.current)
       if (agentBehavior.current?.type === 'sun-bask') {
         const behavior = agentBehavior.current
         const stageElapsed = Math.max(0, now - (behavior.stageStartedAt ?? agentBehaviorStartedAt.current))
@@ -3214,7 +3251,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
                 })()
               : 0))
         bankQuaternion.setFromAxisAngle(pitchedForward, (behavior.side ?? 1) * Math.PI * 0.5 * rollAlpha)
-        fish.quaternion.premultiply(bankQuaternion)
+        pose.premultiply(bankQuaternion)
         if (behavior.stage === 'hold' || behavior.stage === 'exit') {
           const driftElapsed = Math.max(0, now - (behavior.stageStartedAt ?? agentBehaviorStartedAt.current))
           const driftIntroAlpha = behavior.stage === 'hold'
@@ -3230,11 +3267,11 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
             ? (behavior.exitStartRollDrift ?? 0) * driftFade
             : Math.sin(driftElapsed * 0.27 + motion.bobPhase * 2.3 + 1.1) * MOLA_SUN_BASK_DRIFT_ROLL_AMPLITUDE * driftFade
           bankQuaternion.setFromAxisAngle(up, yawDrift)
-          fish.quaternion.premultiply(bankQuaternion)
+          pose.premultiply(bankQuaternion)
           bankQuaternion.setFromAxisAngle(pitchedForward, rollDrift)
-          fish.quaternion.premultiply(bankQuaternion)
+          pose.premultiply(bankQuaternion)
         }
-      } else if (isMolaCreature(creature) && isDrifting) {
+      } else if (isMola && isDrifting) {
         // Idle drift has a little settling weight: only a shallow, slow roll,
         // never the deliberate surface-bask bank owned by the behavior above.
         const idleDriftRollRadians = Number.isFinite(model?.proceduralAnimation?.idleDriftRollRadians)
@@ -3246,29 +3283,27 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         const idleDriftRoll = Math.sin(now * idleDriftRollFrequency + motion.bobPhase * 1.9 + 0.6)
           * idleDriftRollRadians
         bankQuaternion.setFromAxisAngle(pitchedForward, idleDriftRoll)
-        fish.quaternion.premultiply(bankQuaternion)
+        pose.premultiply(bankQuaternion)
       }
     } else {
-      lookTarget.copy(fish.position).add(pitchedForward)
-      fish.lookAt(lookTarget)
-      fish.rotateY(Math.PI / 2)
+      lookAlong(pose, fish.position, pitchedForward, 1)
+      pose.multiply(bankQuaternion.setFromAxisAngle(up, Math.PI / 2))
     }
 
     const pitch = THREE.MathUtils.clamp(pitchedForward.y * 0.55, -0.22, 0.22)
-    if (!model) fish.rotateZ(pitch)
-    fish.up.lerp(up, 0.18)
+    if (!model) pose.multiply(bankQuaternion.setFromAxisAngle(roll, pitch))
 
     if (riding) {
       // Back to the host: the anchor pose already carries the host's pitch, bank, and roll.
-      fish.quaternion.copy(ride.quaternion)
-      if (!model) fish.quaternion.multiply(PLACEHOLDER_FROM_MODEL_FRAME)
+      pose.copy(ride.quaternion)
+      if (!model) pose.multiply(PLACEHOLDER_FROM_MODEL_FRAME)
     } else if (hitchhiker && ride.releaseBlend < 1) {
       // Just let go: unroll from the clamped pose (a flank rider starts on its side) into the
       // upright swimming pose over RIDE_RELEASE_SECONDS instead of snapping level.
       rideBlendQuaternion.copy(ride.releaseQuaternion)
       if (!model) rideBlendQuaternion.multiply(PLACEHOLDER_FROM_MODEL_FRAME)
-      ridePoseQuaternion.copy(fish.quaternion)
-      fish.quaternion.copy(rideBlendQuaternion).slerp(ridePoseQuaternion, ride.releaseBlend)
+      ridePoseQuaternion.copy(pose)
+      pose.copy(rideBlendQuaternion).slerp(ridePoseQuaternion, ride.releaseBlend)
     }
 
     if (debug && canInstanceSardine && typeof window !== 'undefined') {
@@ -3360,7 +3395,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       if (lodTransitionPending) setInstancedSardineLod(nextInstancedLod)
       if (!lodTransitionPending && nextInstancedLod && !offscreenCulled) {
         instancedEntry.position.copy(fish.position)
-        instancedEntry.quaternion.copy(fish.quaternion).normalize()
+        instancedEntry.quaternion.copy(pose).normalize()
         instancedEntry.scale = size
         // Most sardines near a predator are drawn by the instanced layer, so it needs the startle
         // tail whip too (last frame's value; the layer applies it).
@@ -3394,8 +3429,10 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         updateSardineFrustumEntry(creature.id, frustumEntry)
       }
       if (instancedSardineLod) setInstancedSardineLod(null)
-      removeSardineLod1Instance(creature.id)
-      removeSardineInstance(creature.id)
+      if (canInstanceSardine) {
+        removeSardineLod1Instance(creature.id)
+        removeSardineInstance(creature.id)
+      }
     }
 
     if (model) {
@@ -3417,7 +3454,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         let triggeredAction = false
         if (swim.turnSpeedupEnabled !== false && !reflex && turn > motion.turnTriggerThreshold) {
           const turnDuration = motion.turnActionDuration
-          const turnAnimation = resolveMoveAnimation(model, 'turnLeft')
+          const turnAnimation = moves.turnLeft
           const turnAnimationDuration = modelActionAnimationDuration(model, turnAnimation, turnDuration)
           playAnimation(turnAnimation)
           playSwimSfx('turn', THREE.MathUtils.clamp(Math.abs(turn) * 34, 0.34, 0.88), now)
@@ -3430,7 +3467,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           triggeredAction = true
         } else if (swim.turnSpeedupEnabled !== false && !reflex && turn < -motion.turnTriggerThreshold) {
           const turnDuration = motion.turnActionDuration
-          const turnAnimation = resolveMoveAnimation(model, 'turnRight')
+          const turnAnimation = moves.turnRight
           const turnAnimationDuration = modelActionAnimationDuration(model, turnAnimation, turnDuration)
           playAnimation(turnAnimation)
           playSwimSfx('turn', THREE.MathUtils.clamp(Math.abs(turn) * 34, 0.34, 0.88), now)
@@ -3443,7 +3480,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           triggeredAction = true
         } else if (swim.burstEnabled !== false && (reflex || (Math.abs(turn) < BURST_STRAIGHT_THRESHOLD && now > nextBurstAt.current))) {
           const burstDuration = motion.burstActionDuration
-          const burstAnimation = resolveMoveAnimation(model, 'burst')
+          const burstAnimation = moves.burst
           const burstAnimationDuration = modelActionAnimationDuration(model, burstAnimation, burstDuration)
           const burstMovementDelay = modelActionMovementDelay(model, burstAnimation)
           playAnimation(burstAnimation)
@@ -3467,9 +3504,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
               driftUntil.current = now + motion.driftDuration
               nextDriftAt.current = driftUntil.current + motion.driftInterval
             }
-            playAnimation(now < driftUntil.current ? driftMove : resolveMoveAnimation(model, 'cruise'))
+            playAnimation(now < driftUntil.current ? driftMove : moves.cruise)
           } else {
-            playAnimation(resolveMoveAnimation(model, 'cruise'))
+            playAnimation(moves.cruise)
           }
         }
       } else if (now > animationHoldUntil.current) {
@@ -3478,16 +3515,16 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
             driftUntil.current = now + motion.driftDuration
             nextDriftAt.current = driftUntil.current + motion.driftInterval
           }
-          playAnimation(now < driftUntil.current ? driftMove : resolveMoveAnimation(model, 'cruise'))
+          playAnimation(now < driftUntil.current ? driftMove : moves.cruise)
         } else {
-          playAnimation(resolveMoveAnimation(model, 'cruise'))
+          playAnimation(moves.cruise)
         }
       }
 
       const activeAnimation = animationRef.current
-      if (activeAnimation === resolveMoveAnimation(model, 'burst')) {
+      if (activeAnimation === moves.burst) {
         animationSpeedScaleRef.current = THREE.MathUtils.clamp(velocity.current / Math.max(0.001, motion.burstSpeed), 0.72, 1.18)
-      } else if (activeAnimation === resolveMoveAnimation(model, 'cruise')) {
+      } else if (activeAnimation === moves.cruise) {
         animationSpeedScaleRef.current = THREE.MathUtils.clamp(velocity.current / Math.max(0.001, motion.idleSpeed), 0.62, 1.32)
       } else if (activeAnimation === driftMove) {
         animationSpeedScaleRef.current = THREE.MathUtils.clamp(velocity.current / Math.max(0.001, motion.idleSpeed), 0.28, 0.62)
@@ -3516,7 +3553,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         delta,
       )
       curveDeformInputRef.current.speedEase01 = curveDeformSpeedEase.current
-      curveDeformInputRef.current.burst01 = activeAnimation === resolveMoveAnimation(model, 'burst')
+      curveDeformInputRef.current.burst01 = activeAnimation === moves.burst
         ? THREE.MathUtils.clamp((animationHoldUntil.current - now) / Math.max(0.001, modelActionAnimationDuration(model, activeAnimation, motion.burstActionDuration)), 0, 1)
         : 0
       // Startle whip: full strength as the escape begins, fading to nothing as the dash ends. It
@@ -3540,9 +3577,8 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       }
       // Feeding passes: the mouth eases open while a pass lasts and shut after it (about 95% of
       // the way in easeSeconds).
-      if (model?.proceduralAnimation?.feeding) {
-        const easeSeconds = model.proceduralAnimation.feeding.easeSeconds ?? FEEDING_DEFAULTS.easeSeconds
-        mouthOpen.current = THREE.MathUtils.damp(mouthOpen.current, now < feedingUntil.current ? 1 : 0, 3 / easeSeconds, delta)
+      if (feeding) {
+        mouthOpen.current = THREE.MathUtils.damp(mouthOpen.current, now < feedingUntil.current ? 1 : 0, 3 / feeding.easeSeconds, delta)
         curveDeformInputRef.current.mouthOpen = mouthOpen.current
       }
 
@@ -3550,10 +3586,12 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       const suppressProceduralBank = agentBehavior.current?.type === 'sun-bask' || reefPoseOwned
       const bank = suppressProceduralBank ? 0 : THREE.MathUtils.clamp(turn * 4, -MAX_MODEL_BANK, MAX_MODEL_BANK)
       bankQuaternion.setFromAxisAngle(pitchedForward, -bank)
-      fish.quaternion.premultiply(bankQuaternion)
+      pose.premultiply(bankQuaternion)
 
       previousTangent.current.copy(animationForward)
     }
+
+    fish.quaternion.copy(pose)
 
     if (isRideHost) {
       // Final pose, bank and roll included, in the model frame riders' anchors are defined in.
@@ -3583,10 +3621,26 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   useEffect(() => {
     const fish = ref.current
     if (!fish || !selected || !debugInspectorEnabled) return undefined
+    // Unpaired members of schooling species swim on their own too, and are described as such.
+    const status = () => {
+      if (!isSoloAgent) return 'cruise'
+      const behavior = agentBehavior.current
+      return ride.stage === 'pair'
+        ? `pair → ${pairFollow?.leaderId}${ride.hostId != null ? ` (follow → ${ride.hostId})` : ''}`
+        : hitchhiker && ride.stage !== 'free'
+        ? `${hitchhiker.attaches ? `ride ${ride.stage}` : 'follow'}${ride.hostId != null ? ` → ${ride.hostId}${ride.anchorIndex >= 0 ? ` #${ride.anchorIndex}` : ''}` : ''}`
+        : (behavior?.type === 'surface'
+          ? `surface ${surfacing.state.stage}`
+          : behavior?.type === 'sun-bask'
+          ? `sun-bask ${behavior.stage}`
+          : behavior?.type === 'reef'
+            ? `reef ${reefRef.current.mode} ${reefRef.current.stage}${reefRef.current.siteKind !== 'rock' ? ` ${reefRef.current.siteKind}${reefRef.current.siteAim === 'crown' ? ' crown' : ''}` : ''}${reefRef.current.stage === 'peck' ? ` ${reefRef.current.peckPhase} ×${reefRef.current.pecksLeft}` : ''}`
+            : (behavior?.type ?? 'choose-behavior'))
+    }
     const inspect = () => ({
       creatureId: creature.id,
       speed: velocity.current * organicMotion.speedScale * WORLD_UNIT_METERS,
-      behavior: isSchooling ? 'schooling' : agentStatus.current,
+      behavior: isSchooling ? 'schooling' : status(),
       steering: desiredDirection.current.toArray(),
       steeringForces: {
         separation: boidDebugState.current.separation.length(), alignment: boidDebugState.current.alignment.length(),
@@ -3599,10 +3653,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     })
     fish.userData.inspectCreature = inspect
     return () => { if (fish.userData.inspectCreature === inspect) delete fish.userData.inspectCreature }
-  }, [selected, debugInspectorEnabled, creature.id, organicMotion.speedScale, isSchooling, school?.id, ride, reefConfig])
+  }, [selected, debugInspectorEnabled, creature.id, organicMotion.speedScale, isSchooling, school?.id, ride, reefConfig, isSoloAgent, hitchhiker, pairFollow, surfacing])
 
   const focusScale = 1
-  const bodyLength = creatureBodyLength(creature, swim)
   const showSelectedOutline = selected && debug && !hideSelectionSilhouette
   const renderModel = model && !instancedSardineLod
   const renderMolaPlaceholder = !model && species?.placeholder?.type === 'mola-mola'
@@ -3627,8 +3680,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     onClick(creature, ref)
   }
 
+  // The groups that only hold things together never move, so they need no matrix made every frame.
   return (
-    <group>
+    <group matrixAutoUpdate={false}>
       {debug && (
         <>
           <line ref={forwardLineRef} geometry={forwardDebugGeometry} raycast={() => null}>
@@ -3674,11 +3728,11 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         {/* Tap target only. Hidden, not zero-opacity: three.js still draws and depth-sorts a
             transparent opacity-0 mesh, which was one draw call per fish (281 of ~360 in the
             Open Sea). Raycasting ignores `visible`, so taps still land on it. */}
-        <mesh visible={false} userData={{ interactionProxy: true }}>
+        <mesh visible={false} matrixAutoUpdate={false} userData={{ interactionProxy: true }}>
           <boxGeometry args={proxyDimensions} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} color="#000000" />
         </mesh>
-        <group ref={modelRootRef}>
+        <group ref={modelRootRef} matrixAutoUpdate={false}>
           {renderModel ? (
             <FishModel
               key={`${model.path}:${lodDebugColor ?? 'normal'}:${rimColor ?? 'none'}`}

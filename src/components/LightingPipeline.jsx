@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { createFramePipeline } from '../lighting/framePipeline'
+import { placeScene, releaseScene } from '../lighting/placedScene'
 import { chooseQuality, createGovernor, redraws } from '../lighting/quality'
 import { markShadows } from '../utils/markShadows'
 
@@ -13,9 +14,9 @@ export default function LightingPipeline({ look, hidden = false }) {
   const gl = useThree(state => state.gl)
   const scene = useThree(state => state.scene)
   const camera = useThree(state => state.camera)
-  const { tier, forced, steps } = QUALITY
+  const { tier, forced, steps, luxury } = QUALITY
   const pipeline = useMemo(() => createFramePipeline(gl, scene, camera, steps[0]), [gl, scene, camera, steps])
-  const governor = useMemo(() => createGovernor(forced ? 1 : steps.length), [forced, steps])
+  const governor = useMemo(() => createGovernor(forced ? 1 : steps.length, luxury), [forced, steps, luxury])
   const step = useRef(-1)
   const frame = useRef(0)
 
@@ -31,12 +32,18 @@ export default function LightingPipeline({ look, hidden = false }) {
     if (next !== step.current) {
       step.current = next
       pipeline.setStep(steps[next])
-      redraws.mirror = steps[next].mirror
+      redraws.mirrorEvery = steps[next].mirrorEvery
       redraws.shadowEvery = steps[next].shadowEvery
       gl.domElement.dataset.quality = `${tier} ${next}`
     }
     pipeline.setLook(look)
-    pipeline.render()
+    // Unless the reflection already has (utils/waterMirror.js).
+    placeScene(gl, scene)
+    try {
+      pipeline.render()
+    } finally {
+      releaseScene()
+    }
   }, 1)
   return null
 }

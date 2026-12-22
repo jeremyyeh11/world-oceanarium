@@ -10,7 +10,7 @@ Versioning convention notes:
 
 ## v0.53.0 — Lighting redesign on a new renderer
 
-Status: in development (`v0.53.0-dev_1`, 2026-12-22), branch `feat/webgpu-renderer`. Awaiting Jeremy's
+Status: in development (`v0.53.0-dev_2`, 2026-12-22), branch `feat/webgpu-renderer`. Awaiting Jeremy's
 review. Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign on the old renderer,
 which was never released; this bucket covers both. Contract, settings and measurements:
 `docs/lighting.md`. No physical phone has been measured.
@@ -25,6 +25,7 @@ which was never released; this bucket covers both. Contract, settings and measur
 - Caustics are part of the sun's light in The Reefs and The Shallows, so they fall on sand, rock, coral
   and animals alike and stop in shadow. The painted fish light pools and shade are gone.
 - Wet backs and silvery scales reflect the painted sky and water. Models stay faceted.
+- Colour is about a quarter softer in every reserve than in the first preview.
 - The fake sun beams are gone from The Reefs and The Shallows, and so are the two full-screen CSS tints
   that darkened the lower part of every reserve.
 
@@ -39,6 +40,11 @@ which was never released; this bucket covers both. Contract, settings and measur
 - Every device steps the quality down by itself when frames run long: contact shade and glow first,
   then the mirrored reef, shadow redraws and picture size. It steps back up when frames come easily.
   `?quality=high` or `?quality=lite` holds the first step.
+- The scene is placed and searched once a frame instead of once for each of its drawings, and each fish
+  costs about half the work it did in The Open Sea, with the same behaviour. A frame there takes about a
+  quarter less processor time. A busy processor (a render in another program) still drops frames.
+- On desktop, shadows and reflections are redrawn every frame, and every second one if frames are missed.
+  Changing the quality step builds no shaders, which froze the picture for about a tenth of a second.
 - The landing screen no longer waits for the 3D code. If that code fails to download, a notice offers
   to reload instead of leaving an empty page.
 - A lost graphics device rebuilds the canvas; a second loss soon after moves the visit to WebGL 2.

@@ -1,22 +1,18 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
-import { useEnvironmentGLTF as useGLTF, useEnvironmentTextures as useTexture } from '../hooks/useEnvironmentLoading'
+import { useEnvironmentGLTF as useGLTF, useEnvironmentJSON as useJSON, useEnvironmentTextures as useTexture } from '../hooks/useEnvironmentLoading'
 import { environmentLoader } from '../loading/environmentRuntime'
 import { runSlicedPreparation } from '../loading/runSlicedPreparation.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshBVH } from 'three-mesh-bvh'
-import { brainCoralsOf, landscapeForTank, landscapePieces, rubblePieces, seededRandom } from '../data/landscapes'
+import { brainCoralsOf, landscapeForTank } from '../data/landscapes'
 import { TANKS } from '../data/species'
 import { clearCoralSurfaces, clearReefSurfaces, setCoralSurfaces, setReefSurfaces } from './reefSites'
 import { clearExtraObstacles, setExtraObstacles } from './rockObstacles'
-import { coralClusters, coralRockOf, measureCoral, placeCorals } from './coralPlacement'
-import { measureColony, placeStaghorn } from './staghornPlacement'
-import { inFan, measureFan, placeSeaFans } from './seaFanPlacement'
-import { inMound, measureMound, placeBrainCorals } from './brainCoralPlacement'
-import { inBush, measureBush, placeCauliflowerCorals } from './cauliflowerCoralPlacement'
-import { inToadstool, measureToadstool, placeLeatherCorals } from './leatherCoralPlacement'
-import { inClam, measureClam, placeGiantClams } from './giantClamPlacement'
+import { makeLandscapeChunks } from './landscapeRocks'
+import { kitModels, meshesByName } from './coralKits'
+import { decodeCorals } from './bakedCorals'
 import { applyCaustics, causticsCacheKey } from '../utils/caustics'
 import { addSwayAttributes, applyCoralSway, useSwayClock } from '../utils/coralSway'
 import { installLodDebug, tagLodGeometry } from '../utils/lodDebug'
@@ -26,133 +22,6 @@ import { installLodDebug, tagLodGeometry } from '../utils/lodDebug'
 // a few chunk meshes (one draw call each, culled when off screen).
 
 const scratchA = new THREE.Vector3()
-const scratchB = new THREE.Vector3()
-const scratchC = new THREE.Vector3()
-
-// Base orientations a rock can be laid in before its spin: upright, on either side, or upside
-// down. Tall kinds stay upright so cliffs and bommies keep their silhouette.
-const LAYS = [[0, 0, 0], [Math.PI / 2, 0, 0], [-Math.PI / 2, 0, 0], [0, 0, Math.PI / 2], [0, 0, -Math.PI / 2], [Math.PI, 0, 0]]
-const UPRIGHT_KINDS = new Set(['cliff', 'bommie'])
-const FIT_CANDIDATES = 8
-const UP = new THREE.Vector3(0, 1, 0)
-
-// Size of a rock's bounds once rotated.
-function rotatedSize(geometry, quaternion) {
-  const position = geometry.attributes.position
-  const min = new THREE.Vector3(Infinity, Infinity, Infinity)
-  const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity)
-  for (let i = 0; i < position.count; i++) {
-    scratchA.fromBufferAttribute(position, i).applyQuaternion(quaternion)
-    min.min(scratchA)
-    max.max(scratchA)
-  }
-  return max.sub(min)
-}
-
-// How unevenly a rock of this size has to stretch to fill a piece's box (1 = uniform).
-function stretchOf(size, piece) {
-  const scales = [piece.width / size.x, piece.height / size.y, piece.depth / size.z]
-  return Math.max(...scales) / Math.min(...scales)
-}
-
-// Seeded per-piece choices: which kit rock, how it is laid, spun and tilted before it is
-// fitted to its box, and where its texture starts. Several rock-and-orientation candidates
-// are tried and the one needing the least uneven stretch wins, so a tall slot gets a tall
-// rock and a low mound gets a rock laid on its side rather than a squashed spire.
-function pieceLook(kit, piece, rocks) {
-  const rand = seededRandom((piece.seed * 2654435761) >>> 0)
-  const variants = kit.variants[piece.kind] ?? kit.variants.boulder
-  const uvOffset = [rand(), rand()]
-  if (piece.kind === 'rubble') {
-    const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand() * Math.PI * 2, rand() * Math.PI * 2, rand() * Math.PI * 2))
-    return { rock: variants[Math.floor(rand() * variants.length)], rotation, uvOffset }
-  }
-  const tilt = kit.tilt[piece.kind] ?? 0.2
-  let best = null
-  for (let c = 0; c < FIT_CANDIDATES; c++) {
-    const rock = variants[Math.floor(rand() * variants.length)]
-    const lay = UPRIGHT_KINDS.has(piece.kind) ? LAYS[0] : LAYS[Math.floor(rand() * LAYS.length)]
-    const rotation = new THREE.Quaternion().setFromAxisAngle(UP, rand() * Math.PI * 2)
-      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler((rand() * 2 - 1) * tilt, 0, (rand() * 2 - 1) * tilt)))
-      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...lay)))
-    const stretch = stretchOf(rotatedSize(rocks[`rock${rock}_lo`], rotation), piece)
-    if (!best || stretch < best.stretch) best = { rock, rotation, stretch }
-  }
-  return { ...best, uvOffset }
-}
-
-// Fits a kit rock to a piece: rotate it, squeeze its bounds into the piece's box with the base
-// at 0, then yaw and place it. No axis stretches more than maxStretch times another: the
-// longer axes are shrunk instead, so a piece only ever gets smaller than its box and its
-// clearance from the swim volume holds.
-function placeRock(source, piece, rotation, maxStretch) {
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', source.attributes.position.clone())
-  geometry.setAttribute('normal', source.attributes.normal.clone())
-  geometry.setIndex(source.index.clone())
-  geometry.applyQuaternion(rotation)
-  geometry.computeBoundingBox()
-  const box = geometry.boundingBox
-  const size = box.getSize(new THREE.Vector3())
-  const center = box.getCenter(new THREE.Vector3())
-  const scales = [piece.width / size.x, piece.height / size.y, piece.depth / size.z]
-  const cap = Math.min(...scales) * maxStretch
-  geometry.translate(-center.x, -box.min.y, -center.z)
-  geometry.scale(...scales.map(scale => Math.min(scale, cap)))
-  geometry.rotateY(piece.yaw)
-  geometry.translate(piece.x, piece.y, piece.z)
-  return geometry
-}
-
-// Cube-projects UVs in world space, after the rock has been stretched, so the texture keeps
-// one size on every rock (Blender's Cube Projection). Each triangle maps along the axis its
-// face points most along; a vertex shared by triangles on different axes is split, so each
-// projection keeps its own UV. Signs follow the face direction so the normal map's bumps
-// stay the right way round on opposite faces.
-function projectUVs(geometry, tile, [offsetU, offsetV]) {
-  const position = geometry.attributes.position
-  const normal = geometry.attributes.normal
-  const index = geometry.index.array
-  const remap = new Map()
-  const positions = []
-  const normals = []
-  const uvs = []
-  const indices = new Uint32Array(index.length)
-  for (let t = 0; t < index.length; t += 3) {
-    scratchA.fromBufferAttribute(position, index[t])
-    scratchB.fromBufferAttribute(position, index[t + 1]).sub(scratchA)
-    scratchC.fromBufferAttribute(position, index[t + 2]).sub(scratchA)
-    scratchB.cross(scratchC)
-    const ax = Math.abs(scratchB.x)
-    const ay = Math.abs(scratchB.y)
-    const az = Math.abs(scratchB.z)
-    const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2
-    const sign = Math.sign(axis === 0 ? scratchB.x : axis === 1 ? scratchB.y : scratchB.z) || 1
-    for (let k = 0; k < 3; k++) {
-      const vertex = index[t + k]
-      const key = vertex * 6 + axis * 2 + (sign > 0 ? 1 : 0)
-      let mapped = remap.get(key)
-      if (mapped === undefined) {
-        mapped = positions.length / 3
-        remap.set(key, mapped)
-        const x = position.getX(vertex)
-        const y = position.getY(vertex)
-        const z = position.getZ(vertex)
-        positions.push(x, y, z)
-        normals.push(normal.getX(vertex), normal.getY(vertex), normal.getZ(vertex))
-        const [u, v] = axis === 0 ? [-sign * z, y] : axis === 1 ? [x, -sign * z] : [sign * x, y]
-        uvs.push(u / tile + offsetU, v / tile + offsetV)
-      }
-      indices[t + k] = mapped
-    }
-  }
-  const projected = new THREE.BufferGeometry()
-  projected.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  projected.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-  projected.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  projected.setIndex(new THREE.BufferAttribute(indices, 1))
-  return projected
-}
 
 // Painted light and shadow on the rock (a landscape's `rockShade`): the scene lights alone leave the
 // limestone one even mid value, where a reef under sun reads as dark rock with sunlit tops.
@@ -185,60 +54,6 @@ function applyRockShade(material, shade, caustics) {
   material.customProgramCacheKey = () => `rock-shade:${JSON.stringify(shade)}|${causticsCacheKey(caustics)}`
 }
 
-// Whether a piece's box reaches into the landscape's reef reach (see reefSites.js).
-function inReefReach(reach, piece) {
-  if (!reach || piece.kind === 'rubble') return false
-  const r = Math.max(piece.width, piece.depth) / 2
-  return piece.x + r > reach.xMin && piece.x - r < reach.xMax
-    && piece.z + r > reach.zMin && piece.z - r < reach.zMax
-    && piece.y + piece.height > reach.yMin && piece.y < reach.yMax
-}
-
-function makeLandscapeChunks(landscape, rocks) {
-  const { kit } = landscape
-  const camera = new THREE.Vector3(landscape.view?.x ?? 0, landscape.view?.y ?? -3.35, landscape.view?.z ?? 10)
-  const pieces = [...landscapePieces(landscape), ...(landscape.rubble ? rubblePieces(landscape) : [])]
-  const chunks = new Map()
-  // The placed rocks reef fish can reach, kept whole (not merged) for their raycasts.
-  const reefSurfaces = []
-  // The placed rocks table corals can grow on, grouped by rock (coralRockOf) and kept whole too.
-  const bySeed = landscape.corals ? new Map(pieces.map(piece => [piece.seed, piece])) : null
-  const coralRocks = new Map()
-  // How far each placed rock's real top sits below its box top (rocks shrink to fit their
-  // box), so a stacked tier can be dropped onto the rock it rests on.
-  const topShortfall = new Map()
-  for (const piece of pieces) {
-    const look = pieceLook(kit, piece, rocks)
-    const near = camera.distanceTo(scratchA.set(piece.x, piece.y + piece.height / 2, piece.z)) < kit.hiDetailDistance
-    const lod = piece.kind === 'rubble' ? 'rubble' : near ? 'hi' : 'lo'
-    const source = rocks[`rock${look.rock}_${lod}`] ?? rocks[`rock${look.rock}_lo`]
-    const placed = placeRock(source, piece, look.rotation, piece.kind === 'rubble' ? Infinity : kit.maxStretch[piece.kind] ?? 2)
-    const drop = topShortfall.get(piece.restsOn) ?? 0
-    if (drop > 0) placed.translate(0, -drop, 0)
-    placed.computeBoundingBox()
-    topShortfall.set(piece.seed, piece.top - placed.boundingBox.max.y)
-    const projected = tagLodGeometry(projectUVs(placed, kit.textureTileWU, look.uvOffset), source === rocks[`rock${look.rock}_hi`] ? 0 : source === rocks[`rock${look.rock}_rubble`] ? 2 : 1)
-    const reachable = inReefReach(landscape.reefReach, piece)
-    if (reachable) reefSurfaces.push(placed)
-    const rock = bySeed && piece.kind !== 'rubble' ? coralRockOf(piece, bySeed) : null
-    if (rock !== null) {
-      if (!coralRocks.has(rock)) coralRocks.set(rock, [])
-      coralRocks.get(rock).push(placed)
-    }
-    if (!reachable && rock === null) placed.dispose()
-    const key = `${Math.floor(piece.x / kit.chunkWU)}:${Math.floor(piece.z / kit.chunkWU)}`
-    if (!chunks.has(key)) chunks.set(key, [])
-    chunks.get(key).push(projected)
-  }
-  const merged = [...chunks].map(([key, parts]) => {
-    const geometry = mergeGeometries(parts)
-    parts.forEach(part => part.dispose())
-    geometry.computeBoundingSphere()
-    return { key, geometry }
-  })
-  return { chunks: merged, reefSurfaces, coralRocks }
-}
-
 function useLodDebugMaterials(materials, enabled) {
   useLayoutEffect(() => {
     if (!enabled) return undefined
@@ -247,39 +62,27 @@ function useLodDebugMaterials(materials, enabled) {
   }, [materials, enabled])
 }
 
-const PLACEMENT_SLICE_MS = 6
-// Placed corals per landscape, for the session.
+const PREPARATION_SLICE_MS = 6
+// A landscape's placed corals and clams, by the baked data they are read from (bakedCorals.js).
 const PLACED_CORALS = new WeakMap()
-// Placed staghorn colonies per landscape, for the session.
-const PLACED_STAGHORN = new WeakMap()
 // The staghorn thickets reef fish can reach, as raycast surfaces, per landscape.
 const THICKET_REEF_SURFACES = new WeakMap()
-// The tables reef fish can reach, as raycast surfaces (reefSites.js setCoralSurfaces), per placement.
+// The tables reef fish can reach, as raycast surfaces (reefSites.js setCoralSurfaces), per landscape.
 const CORAL_REEF_SURFACES = new WeakMap()
-// Placed sea fans per landscape, for the session.
-const PLACED_SEA_FANS = new WeakMap()
-// The sea fans reef fish can reach, as raycast surfaces, per placement.
+// The sea fans reef fish can reach, as raycast surfaces, per landscape.
 const FAN_REEF_SURFACES = new WeakMap()
-// Placed brain corals per landscape, for the session.
-const PLACED_BRAIN_CORALS = new WeakMap()
-// The brain corals reef fish can reach, as raycast surfaces, per placement.
+// The brain corals reef fish can reach, as raycast surfaces, per landscape.
 const MOUND_REEF_SURFACES = new WeakMap()
-// Placed cauliflower corals per landscape, for the session.
-const PLACED_CAULIFLOWER_CORALS = new WeakMap()
-// The cauliflower corals reef fish can reach, as raycast surfaces, per placement.
+// The cauliflower corals reef fish can reach, as raycast surfaces, per landscape.
 const BUSH_REEF_SURFACES = new WeakMap()
-// Placed leather corals per landscape, for the session.
-const PLACED_LEATHER_CORALS = new WeakMap()
-// The leather corals reef fish can reach, as raycast surfaces, per placement.
+// The leather corals reef fish can reach, as raycast surfaces, per landscape.
 const TOADSTOOL_REEF_SURFACES = new WeakMap()
-// Placed giant clams per landscape, for the session.
-const PLACED_GIANT_CLAMS = new WeakMap()
 
 // One world-space geometry per table inside the landscape's reef reach, from its _lo mesh (700
 // triangles, 300 for the small one: plenty for a ray), with its plate for the site search to aim
 // under or at. Built once per placement and kept for the session, BVH trees and all.
 function coralReefSurfaces(landscape, corals, meshes, kit) {
-  const cached = CORAL_REEF_SURFACES.get(corals)
+  const cached = CORAL_REEF_SURFACES.get(landscape)
   if (cached) return cached
   const reach = landscape.reefReach
   const geometries = []
@@ -306,7 +109,7 @@ function coralReefSurfaces(landscape, corals, meshes, kit) {
     })
   }
   const result = { geometries, metas }
-  CORAL_REEF_SURFACES.set(corals, result)
+  CORAL_REEF_SURFACES.set(landscape, result)
   return result
 }
 
@@ -315,7 +118,7 @@ function coralReefSurfaces(landscape, corals, meshes, kit) {
 // visits it as one, over its crown, at its flank or in among its branches. Each is its colonies'
 // _far meshes merged (350 to 600 triangles a colony: the branches where they are, without the
 // close-up detail), with the patch's middle, crown, reach and colonies. A generator, run in slices
-// (useSlicedPlacement) since a patch's BVH tree takes a few ms: it yields after each patch.
+// (useSlicedPreparation) since a patch's BVH tree takes a few ms: it yields after each patch.
 function* thicketReefSurfaces(landscape, colonies, meshes, kit) {
   const reach = landscape.reefReach
   const byPatch = new Map()
@@ -370,11 +173,7 @@ function* thicketReefSurfaces(landscape, colonies, meshes, kit) {
 function useCoralKit(kit, caustics, debugLodView) {
   const gltf = useGLTF(kit.path)
   const maps = useTexture(kit.models.flatMap(model => [model.color, model.normal]))
-  const meshes = useMemo(() => {
-    const byName = {}
-    gltf.scene.traverse(object => { if (object.isMesh) byName[object.name] = object.geometry })
-    return byName
-  }, [gltf])
+  const meshes = useMemo(() => meshesByName(gltf.scene), [gltf])
   const materials = useMemo(() => kit.models.map((model, i) => {
     const [color, normal] = [maps[i * 2], maps[i * 2 + 1]]
     for (const texture of [color, normal]) {
@@ -396,12 +195,10 @@ function useCoralKit(kit, caustics, debugLodView) {
   return { meshes, materials }
 }
 
-// Runs a placement generator (coralPlacement.js, staghornPlacement.js) in slices of about
-// PLACEMENT_SLICE_MS per frame (a few hundred ms in all on a phone would otherwise freeze the
-// tank) and keeps its result for the session in `cache`, by landscape: the same landscape always
-// places the same corals, so a return visit draws them at once. start() makes the generator;
-// it is rerun when `inputs` change.
-function useSlicedPlacement(cache, landscape, start, inputs, environmentId) {
+// Runs a generator (thicketReefSurfaces) in slices of about PREPARATION_SLICE_MS per frame, so it
+// never freezes the tank, and keeps its result for the session in `cache`, by landscape. start()
+// makes the generator; it is rerun when `inputs` change.
+function useSlicedPreparation(cache, landscape, start, inputs, environmentId) {
   const [placed, setPlaced] = useState(() => cache.get(landscape) ?? null)
   const finish = useRef(null)
   useLayoutEffect(() => {
@@ -410,10 +207,10 @@ function useSlicedPlacement(cache, landscape, start, inputs, environmentId) {
       setPlaced(cached)
       return undefined
     }
-    const complete = environmentLoader.beginPreparation(environmentId, 'landscape-placement')
+    const complete = environmentLoader.beginPreparation(environmentId, 'landscape-surfaces')
     finish.current = complete
     const stop = runSlicedPreparation(start, {
-      sliceMs: PLACEMENT_SLICE_MS,
+      sliceMs: PREPARATION_SLICE_MS,
       onReady(value) {
         cache.set(landscape, value)
         setPlaced(value)
@@ -551,22 +348,57 @@ function useExtraObstacles(obstacles) {
   }, [obstacles])
 }
 
-// Table corals (landscape.corals): placed against the drawn rocks (coralPlacement.js), then
-// merged per kit model and square chunk (culled when off screen), each coral from the _hi,
-// _lo or _far mesh by its distance from the resting camera. The plates join the fish's rock
-// obstacles. Loads on its own, so the rocks never wait. The sea fans, brain corals and staghorn
-// grow on the same bommies once the tables are placed, in that order (AfterFans).
-function Corals({ landscape, coralRocks, sightRocks, environmentId, debugLodView }) {
+// How many of `count` parts to build so far: one more a task, so their geometry merges never run
+// together in one long freeze. Holds the reserve's loading until the last one is in.
+function useStages(count, environmentId) {
+  const [stages, setStages] = useState(1)
+  const finish = useRef(null)
+  const done = stages >= count
+  useLayoutEffect(() => {
+    const complete = environmentLoader.beginPreparation(environmentId, 'landscape-corals')
+    finish.current = complete
+    return complete
+  }, [environmentId])
+  useLayoutEffect(() => {
+    if (done) {
+      finish.current?.()
+      return undefined
+    }
+    const timer = setTimeout(() => setStages(stages + 1), 0)
+    return () => clearTimeout(timer)
+  }, [stages, done])
+  return stages
+}
+
+// The corals and clams of a landscape, each where the bake put it (landscape.placedCorals,
+// scripts/bake-corals.mjs), one form after another. Loads on its own, so the rocks never wait.
+function Corals({ landscape, environmentId, debugLodView }) {
+  const data = useJSON(landscape.placedCorals)
+  const placed = useMemo(() => {
+    if (!PLACED_CORALS.has(data)) PLACED_CORALS.set(data, decodeCorals(data))
+    return PLACED_CORALS.get(data)
+  }, [data])
+  const forms = [
+    <TableCorals key="tables" landscape={landscape} corals={placed.tables} debugLodView={debugLodView} />,
+    landscape.seaFans && <SeaFans key="fans" landscape={landscape} fans={placed.fans} debugLodView={debugLodView} />,
+    brainCoralsOf(landscape) && <BrainCorals key="mounds" landscape={landscape} mounds={placed.mounds} debugLodView={debugLodView} />,
+    landscape.cauliflowerCorals && <CauliflowerCorals key="bushes" landscape={landscape} bushes={placed.bushes} debugLodView={debugLodView} />,
+    landscape.leatherCorals && <LeatherCorals key="toadstools" landscape={landscape} toadstools={placed.toadstools} debugLodView={debugLodView} />,
+    landscape.giantClams && <GiantClams key="clams" landscape={landscape} clams={placed.clams} debugLodView={debugLodView} />,
+    landscape.staghorn && <Staghorn key="staghorn" landscape={landscape} colonies={placed.staghorn} environmentId={environmentId} debugLodView={debugLodView} />,
+  ].filter(Boolean)
+  const stages = useStages(forms.length, environmentId)
+  return forms.slice(0, stages).map(form => <Suspense key={form.key} fallback={null}>{form}</Suspense>)
+}
+
+// Table corals (landscape.corals), placed by coralPlacement.js: merged per kit model and square
+// chunk (culled when off screen), each coral from the _hi, _lo or _far mesh by its distance from
+// the resting camera. The plates join the fish's rock obstacles.
+function TableCorals({ landscape, corals, debugLodView }) {
   const { kit } = landscape.corals
   const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
-  const clusters = useMemo(() => coralClusters(landscape, coralRocks, landscape.view), [landscape, coralRocks])
-  const corals = useSlicedPlacement(PLACED_CORALS, landscape, () => {
-    const measures = kit.models.map(model => measureCoral(meshes[`${model.name}_hi`]))
-    return placeCorals(landscape, clusters, measures, landscape.view)
-  }, [kit, meshes, clusters], environmentId)
 
   const { merged, obstacles } = useMemo(() => {
-    if (!corals) return { merged: [], obstacles: [] }
     return {
       merged: mergeKitModels(corals, kit, meshes, landscape.view, coral => scratchA.set(coral.plate.x, coral.plate.y, coral.plate.z)),
       obstacles: corals.map(coral => coral.obstacle),
@@ -575,9 +407,9 @@ function Corals({ landscape, coralRocks, sightRocks, environmentId, debugLodView
 
   useExtraObstacles(obstacles)
   // Reef fish hide under, between and peck at the tables they can reach (reefSites.js).
-  const reefCorals = useMemo(() => (corals ? coralReefSurfaces(landscape, corals, meshes, kit) : null), [landscape, corals, meshes, kit])
+  const reefCorals = useMemo(() => coralReefSurfaces(landscape, corals, meshes, kit), [landscape, corals, meshes, kit])
   useLayoutEffect(() => {
-    if (!reefCorals?.geometries.length) return undefined
+    if (!reefCorals.geometries.length) return undefined
     const owner = setCoralSurfaces(reefCorals.geometries, reefCorals.metas)
     return () => clearCoralSurfaces(owner)
   }, [reefCorals])
@@ -586,39 +418,15 @@ function Corals({ landscape, coralRocks, sightRocks, environmentId, debugLodView
   return (
     <>
       {merged.map(part => <mesh key={part.key} geometry={part.geometry} material={materials[part.model]} />)}
-      {corals && landscape.seaFans ? (
-        <Suspense fallback={null}>
-          <SeaFans landscape={landscape} clusters={clusters} tables={corals} sightRocks={sightRocks} coralRocks={coralRocks} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ) : corals && (
-        <AfterFans landscape={landscape} clusters={clusters} tables={corals} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />
-      )}
     </>
   )
-}
-
-// The corals placed after the tables and sea fans (`fans`, null without any), in order: the brain
-// corals (landscape.brainCorals, unless pending), then the staghorn, which keeps clear of both.
-function AfterFans({ landscape, clusters, tables, fans = null, sightRocks, environmentId, debugLodView }) {
-  if (brainCoralsOf(landscape)) {
-    return (
-      <Suspense fallback={null}>
-        <BrainCorals landscape={landscape} clusters={clusters} tables={tables} fans={fans} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />
-      </Suspense>
-    )
-  }
-  return landscape.staghorn ? (
-    <Suspense fallback={null}>
-      <Staghorn landscape={landscape} clusters={clusters} tables={tables} fans={fans} environmentId={environmentId} debugLodView={debugLodView} />
-    </Suspense>
-  ) : null
 }
 
 // The brain corals inside the landscape's reef reach as raycast surfaces (reefSites.js
 // setCoralSurfaces), one per colony from its _lo mesh, with its base, crown and reach for the site
 // search to aim at its side or under its edge. Built once per placement and kept for the session.
 function moundReefSurfaces(landscape, mounds, meshes, kit) {
-  const cached = MOUND_REEF_SURFACES.get(mounds)
+  const cached = MOUND_REEF_SURFACES.get(landscape)
   if (cached) return cached
   const reach = landscape.reefReach
   const geometries = []
@@ -637,7 +445,7 @@ function moundReefSurfaces(landscape, mounds, meshes, kit) {
     metas.push({ form: 'mound', centre: base.clone(), top: mound.top, radius: mound.reach })
   }
   const result = { geometries, metas }
-  MOUND_REEF_SURFACES.set(mounds, result)
+  MOUND_REEF_SURFACES.set(landscape, result)
   return result
 }
 
@@ -646,16 +454,11 @@ function moundReefSurfaces(landscape, mounds, meshes, kit) {
 // and square chunk like the tables. Each colony joins the fish's rock obstacles and the reef
 // fish's site surfaces (the `mound` form). The staghorn (landscape.staghorn) is placed after
 // them, clear of them.
-function BrainCorals({ landscape, clusters, tables, fans, sightRocks, environmentId, debugLodView }) {
+function BrainCorals({ landscape, mounds, debugLodView }) {
   const { kit } = landscape.brainCorals
   const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
-  const mounds = useSlicedPlacement(PLACED_BRAIN_CORALS, landscape, () => {
-    const measures = kit.models.map(model => measureMound(meshes[`${model.name}_lo`]))
-    return placeBrainCorals(landscape, clusters, tables, measures, landscape.view, fans && ((point, extra) => inFan(fans, point, extra)))
-  }, [kit, meshes, clusters, tables, fans], environmentId)
 
   const { merged, obstacles } = useMemo(() => {
-    if (!mounds) return { merged: [], obstacles: [] }
     return {
       merged: mergeKitModels(mounds, kit, meshes, landscape.view, mound => mound.centre),
       obstacles: mounds.map(mound => mound.obstacle),
@@ -663,9 +466,9 @@ function BrainCorals({ landscape, clusters, tables, fans, sightRocks, environmen
   }, [kit, meshes, landscape, mounds])
 
   useExtraObstacles(obstacles)
-  const reefMounds = useMemo(() => (mounds ? moundReefSurfaces(landscape, mounds, meshes, kit) : null), [landscape, mounds, meshes, kit])
+  const reefMounds = useMemo(() => moundReefSurfaces(landscape, mounds, meshes, kit), [landscape, mounds, meshes, kit])
   useLayoutEffect(() => {
-    if (!reefMounds?.geometries.length) return undefined
+    if (!reefMounds.geometries.length) return undefined
     const owner = setCoralSurfaces(reefMounds.geometries, reefMounds.metas)
     return () => clearCoralSurfaces(owner)
   }, [reefMounds])
@@ -674,15 +477,6 @@ function BrainCorals({ landscape, clusters, tables, fans, sightRocks, environmen
   return (
     <>
       {merged.map(part => <mesh key={part.key} geometry={part.geometry} material={materials[part.model]} />)}
-      {mounds && (landscape.cauliflowerCorals ? (
-        <Suspense fallback={null}>
-          <CauliflowerCorals landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ) : landscape.staghorn && (
-        <Suspense fallback={null}>
-          <Staghorn landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ))}
     </>
   )
 }
@@ -692,7 +486,7 @@ function BrainCorals({ landscape, clusters, tables, fans, sightRocks, environmen
 // forms), its colonies' _lo meshes merged, with the bommie's colonies for the site search to aim at.
 // Built once per placement and kept for the session.
 function bushReefSurfaces(landscape, bushes, meshes, kit) {
-  const cached = BUSH_REEF_SURFACES.get(bushes)
+  const cached = BUSH_REEF_SURFACES.get(landscape)
   if (cached) return cached
   const reach = landscape.reefReach
   const bySite = new Map()
@@ -736,7 +530,7 @@ function bushReefSurfaces(landscape, bushes, meshes, kit) {
     })
   }
   const result = { geometries, metas }
-  BUSH_REEF_SURFACES.set(bushes, result)
+  BUSH_REEF_SURFACES.set(landscape, result)
   return result
 }
 
@@ -745,17 +539,11 @@ function bushReefSurfaces(landscape, bushes, meshes, kit) {
 // corals (cauliflowerCoralPlacement.js), merged per kit model and square chunk like the tables.
 // Each colony joins the fish's rock obstacles, and each bommie's bushes the reef fish's site
 // surfaces (a `thicket`). The staghorn (landscape.staghorn) is placed after them, clear of them.
-function CauliflowerCorals({ landscape, clusters, tables, fans, mounds, sightRocks, environmentId, debugLodView }) {
+function CauliflowerCorals({ landscape, bushes, debugLodView }) {
   const { kit } = landscape.cauliflowerCorals
   const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
-  const bushes = useSlicedPlacement(PLACED_CAULIFLOWER_CORALS, landscape, () => {
-    const measures = kit.models.map(model => measureBush(meshes[`${model.name}_lo`]))
-    const avoid = (point, extra) => Boolean((fans && inFan(fans, point, extra)) || inMound(mounds, point, extra))
-    return placeCauliflowerCorals(landscape, clusters, tables, measures, landscape.view, avoid, sightRocks)
-  }, [kit, meshes, clusters, tables, fans, mounds, sightRocks], environmentId)
 
   const { merged, obstacles } = useMemo(() => {
-    if (!bushes) return { merged: [], obstacles: [] }
     return {
       merged: mergeKitModels(bushes, kit, meshes, landscape.view, bush => bush.centre),
       obstacles: bushes.map(bush => bush.obstacle),
@@ -763,9 +551,9 @@ function CauliflowerCorals({ landscape, clusters, tables, fans, mounds, sightRoc
   }, [kit, meshes, landscape, bushes])
 
   useExtraObstacles(obstacles)
-  const reefBushes = useMemo(() => (bushes ? bushReefSurfaces(landscape, bushes, meshes, kit) : null), [landscape, bushes, meshes, kit])
+  const reefBushes = useMemo(() => bushReefSurfaces(landscape, bushes, meshes, kit), [landscape, bushes, meshes, kit])
   useLayoutEffect(() => {
-    if (!reefBushes?.geometries.length) return undefined
+    if (!reefBushes.geometries.length) return undefined
     const owner = setCoralSurfaces(reefBushes.geometries, reefBushes.metas)
     return () => clearCoralSurfaces(owner)
   }, [reefBushes])
@@ -774,15 +562,6 @@ function CauliflowerCorals({ landscape, clusters, tables, fans, mounds, sightRoc
   return (
     <>
       {merged.map(part => <mesh key={part.key} geometry={part.geometry} material={materials[part.model]} />)}
-      {bushes && (landscape.leatherCorals ? (
-        <Suspense fallback={null}>
-          <LeatherCorals landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} bushes={bushes} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ) : landscape.staghorn && (
-        <Suspense fallback={null}>
-          <Staghorn landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} bushes={bushes} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ))}
     </>
   )
 }
@@ -792,7 +571,7 @@ function CauliflowerCorals({ landscape, clusters, tables, fans, mounds, sightRoc
 // Its sarcophine poisons fish, so no reef mode visits the `toadstool` form (docs/reef-behavior.md,
 // Coral forms); fish steer round them. Built once per placement and kept for the session.
 function toadstoolReefSurfaces(landscape, toadstools, models) {
-  const cached = TOADSTOOL_REEF_SURFACES.get(toadstools)
+  const cached = TOADSTOOL_REEF_SURFACES.get(landscape)
   if (cached) return cached
   const reach = landscape.reefReach
   const geometries = []
@@ -814,7 +593,7 @@ function toadstoolReefSurfaces(landscape, toadstools, models) {
     metas.push({ form: 'toadstool', centre: base.clone(), top: toadstool.top, radius: toadstool.reach })
   }
   const result = { geometries, metas }
-  TOADSTOOL_REEF_SURFACES.set(toadstools, result)
+  TOADSTOOL_REEF_SURFACES.set(landscape, result)
   return result
 }
 
@@ -823,18 +602,12 @@ function toadstoolReefSurfaces(landscape, toadstools, models) {
 // (leatherCoralPlacement.js), merged per material and square chunk like the sea fans, swaying in
 // the surge. Each colony joins the fish's rock obstacles and blocks their site rays. The giant clams
 // (landscape.giantClams), then the staghorn (landscape.staghorn), are placed after them, clear of them.
-function LeatherCorals({ landscape, clusters, tables, fans, mounds, bushes, sightRocks, environmentId, debugLodView }) {
+function LeatherCorals({ landscape, toadstools, debugLodView }) {
   const { kit, sway } = landscape.leatherCorals
   const { models, materials } = useSwayKit(kit, sway, landscape.caustics, debugLodView, { prefix: 'leather', doubleSided: false })
   useSwayClock()
-  const toadstools = useSlicedPlacement(PLACED_LEATHER_CORALS, landscape, () => {
-    const measures = models.map(parts => measureToadstool(parts.map(part => part.geometry)))
-    const avoid = (point, extra) => Boolean((fans && inFan(fans, point, extra)) || inMound(mounds, point, extra) || inBush(bushes, point, extra))
-    return placeLeatherCorals(landscape, clusters, tables, measures, landscape.view, avoid)
-  }, [kit, models, clusters, tables, fans, mounds, bushes], environmentId)
 
   const { merged, obstacles } = useMemo(() => {
-    if (!toadstools) return { merged: [], obstacles: [] }
     const groups = new Map()
     // Every toadstool leans along the current (it has no face to swing across, as a fan does).
     const direction = new THREE.Vector3(landscape.leatherCorals.current[0], 0, landscape.leatherCorals.current[1]).normalize()
@@ -864,9 +637,9 @@ function LeatherCorals({ landscape, clusters, tables, fans, mounds, bushes, sigh
   }, [kit, models, sway, landscape, toadstools])
 
   useExtraObstacles(obstacles)
-  const reefToadstools = useMemo(() => (toadstools ? toadstoolReefSurfaces(landscape, toadstools, models) : null), [landscape, toadstools, models])
+  const reefToadstools = useMemo(() => toadstoolReefSurfaces(landscape, toadstools, models), [landscape, toadstools, models])
   useLayoutEffect(() => {
-    if (!reefToadstools?.geometries.length) return undefined
+    if (!reefToadstools.geometries.length) return undefined
     const owner = setCoralSurfaces(reefToadstools.geometries, reefToadstools.metas)
     return () => clearCoralSurfaces(owner)
   }, [reefToadstools])
@@ -875,15 +648,6 @@ function LeatherCorals({ landscape, clusters, tables, fans, mounds, bushes, sigh
   return (
     <>
       {merged.map(part => <mesh key={part.key} geometry={part.geometry} material={materials[part.material]} />)}
-      {toadstools && (landscape.giantClams ? (
-        <Suspense fallback={null}>
-          <GiantClams landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} bushes={bushes} toadstools={toadstools} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ) : landscape.staghorn && (
-        <Suspense fallback={null}>
-          <Staghorn landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} bushes={bushes} toadstools={toadstools} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      ))}
     </>
   )
 }
@@ -896,30 +660,7 @@ function LeatherCorals({ landscape, clusters, tables, fans, mounds, bushes, sigh
 function useStaticKit(kit, caustics, debugLodView, prefix, sway = null) {
   const gltf = useGLTF(kit.path)
   const { models, materials } = useMemo(() => {
-    const sources = []
-    const models = []
-    gltf.scene.updateMatrixWorld(true)
-    const toModel = new THREE.Matrix4()
-    const named = new RegExp(`^${prefix}\\d+$`)
-    gltf.scene.traverse(object => {
-      if (!object.isMesh) return
-      let root = object
-      while (root && !named.test(root.name)) root = root.parent
-      if (!root) return
-      const index = Number(root.name.slice(prefix.length))
-      let material = sources.indexOf(object.material)
-      if (material < 0) material = sources.push(object.material) - 1
-      const source = object.geometry
-      const geometry = new THREE.BufferGeometry()
-      geometry.setAttribute('position', source.attributes.position.clone())
-      if (source.attributes.normal) geometry.setAttribute('normal', source.attributes.normal.clone())
-      else geometry.computeVertexNormals()
-      geometry.setAttribute('uv', source.attributes.uv?.clone() ?? new THREE.BufferAttribute(new Float32Array(source.attributes.position.count * 2), 2))
-      geometry.setIndex(source.index ? source.index.clone() : [...Array(source.attributes.position.count).keys()])
-      geometry.applyMatrix4(toModel.copy(root.matrixWorld).invert().multiply(object.matrixWorld))
-      if (!models[index]) models[index] = []
-      models[index].push({ geometry, material, name: object.material.name })
-    })
+    const { models, sources } = kitModels(gltf.scene, prefix)
     const materials = sources.map(source => {
       const material = source.clone()
       material.side = THREE.FrontSide
@@ -932,7 +673,7 @@ function useStaticKit(kit, caustics, debugLodView, prefix, sway = null) {
       else applyRockShade(material, null, caustics)
       return material
     })
-    return { models: models.filter(Boolean), materials }
+    return { models, materials }
   }, [gltf, caustics, prefix, sway])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
   useLodDebugMaterials(materials, debugLodView)
@@ -944,19 +685,12 @@ function useStaticKit(kit, caustics, debugLodView, prefix, sway = null) {
 // material and square chunk. The shell is still; the mantle breathes (`sway`, landscapes.js
 // GIANT_CLAM_MANTLE_SWAY), each clam on its own phase. Each clam joins the fish's rock obstacles.
 // The staghorn (landscape.staghorn) is placed after them, clear of them.
-function GiantClams({ landscape, clusters, tables, fans, mounds, bushes, toadstools, sightRocks, environmentId, debugLodView }) {
+function GiantClams({ landscape, clams, debugLodView }) {
   const { kit, sway } = landscape.giantClams
   const { models, materials } = useStaticKit(kit, landscape.caustics, debugLodView, 'clam', sway)
   useSwayClock()
-  const clams = useSlicedPlacement(PLACED_GIANT_CLAMS, landscape, () => {
-    const measures = models.map(parts => measureClam(parts.map(part => part.geometry)))
-    const avoid = (point, extra) => Boolean((fans && inFan(fans, point, extra)) || inMound(mounds, point, extra)
-      || inBush(bushes, point, extra) || inToadstool(toadstools, point, extra))
-    return placeGiantClams(landscape, clusters, tables, measures, landscape.view, avoid, sightRocks)
-  }, [kit, models, clusters, tables, fans, mounds, bushes, toadstools, sightRocks], environmentId)
 
   const { merged, obstacles } = useMemo(() => {
-    if (!clams) return { merged: [], obstacles: [] }
     const groups = new Map()
     for (const clam of clams) {
       const chunk = `${Math.floor(clam.base.x / kit.chunkWU)}:${Math.floor(clam.base.z / kit.chunkWU)}`
@@ -998,11 +732,6 @@ function GiantClams({ landscape, clusters, tables, fans, mounds, bushes, toadsto
   return (
     <>
       {merged.map(part => <mesh key={part.key} geometry={part.geometry} material={materials[part.material]} />)}
-      {clams && landscape.staghorn && (
-        <Suspense fallback={null}>
-          <Staghorn landscape={landscape} clusters={clusters} tables={tables} fans={fans} mounds={mounds} bushes={bushes} toadstools={toadstools} clams={clams} environmentId={environmentId} debugLodView={debugLodView} />
-        </Suspense>
-      )}
     </>
   )
 }
@@ -1012,19 +741,11 @@ function GiantClams({ landscape, clusters, tables, fans, mounds, bushes, toadsto
 // when there are any (`fans`, `mounds`, `bushes`, `toadstools`, `clams`, placed first:
 // staghornPlacement.js), each bommie's drawn as one LOD (staghornLods). Each colony joins the
 // fish's rock obstacles.
-function Staghorn({ landscape, clusters, tables, fans = null, mounds = null, bushes = null, toadstools = null, clams = null, environmentId, debugLodView }) {
+function Staghorn({ landscape, colonies, environmentId, debugLodView }) {
   const { kit } = landscape.staghorn
   const { meshes, materials } = useCoralKit(kit, landscape.caustics, debugLodView)
-  const colonies = useSlicedPlacement(PLACED_STAGHORN, landscape, () => {
-    const measures = kit.models.map(model => measureColony(meshes[`${model.name}_far`]))
-    const avoid = (fans || mounds || bushes || toadstools || clams) && ((point, extra) => Boolean((fans && inFan(fans, point, extra))
-      || (mounds && inMound(mounds, point, extra)) || (bushes && inBush(bushes, point, extra))
-      || (toadstools && inToadstool(toadstools, point, extra)) || (clams && inClam(clams, point, extra))))
-    return placeStaghorn(landscape, clusters, tables, measures, landscape.view, avoid)
-  }, [kit, meshes, clusters, tables, fans, mounds, bushes, toadstools, clams], environmentId)
 
   const { bommies, obstacles } = useMemo(() => {
-    if (!colonies) return { bommies: [], obstacles: [] }
     return {
       bommies: staghornLods(colonies, kit, meshes, materials),
       obstacles: colonies.map(colony => colony.obstacle),
@@ -1037,7 +758,7 @@ function Staghorn({ landscape, clusters, tables, fans = null, mounds = null, bus
   return (
     <>
       {bommies.map(bommie => <StaghornBommie key={bommie.key} bommie={bommie} kit={kit} />)}
-      {colonies && <ThicketReefSurfaces landscape={landscape} colonies={colonies} meshes={meshes} kit={kit} environmentId={environmentId} />}
+      <ThicketReefSurfaces landscape={landscape} colonies={colonies} meshes={meshes} kit={kit} environmentId={environmentId} />
     </>
   )
 }
@@ -1045,7 +766,7 @@ function Staghorn({ landscape, clusters, tables, fans = null, mounds = null, bus
 // Reef fish hover over, pick at and hide among the staghorn thickets they can reach
 // (reefSites.js), once the patches' surfaces are built (thicketReefSurfaces, kept for the session).
 function ThicketReefSurfaces({ landscape, colonies, meshes, kit, environmentId }) {
-  const surfaces = useSlicedPlacement(THICKET_REEF_SURFACES, landscape, () => thicketReefSurfaces(landscape, colonies, meshes, kit), [colonies, meshes, kit], environmentId)
+  const surfaces = useSlicedPreparation(THICKET_REEF_SURFACES, landscape, () => thicketReefSurfaces(landscape, colonies, meshes, kit), [colonies, meshes, kit], environmentId)
   useLayoutEffect(() => {
     if (!surfaces?.geometries.length) return undefined
     const owner = setCoralSurfaces(surfaces.geometries, surfaces.metas)
@@ -1064,31 +785,7 @@ function ThicketReefSurfaces({ landscape, colonies, meshes, kit, environmentId }
 function useSwayKit(kit, sway, caustics, debugLodView, { prefix = 'fan', doubleSided = true } = {}) {
   const gltf = useGLTF(kit.path)
   const { models, materials } = useMemo(() => {
-    const sources = []
-    const models = []
-    gltf.scene.updateMatrixWorld(true)
-    const toFan = new THREE.Matrix4()
-    const named = new RegExp(`^${prefix}\\d+$`)
-    gltf.scene.traverse(object => {
-      if (!object.isMesh) return
-      let fan = object
-      while (fan && !named.test(fan.name)) fan = fan.parent
-      if (!fan) return
-      const index = Number(fan.name.slice(prefix.length))
-      let material = sources.indexOf(object.material)
-      if (material < 0) material = sources.push(object.material) - 1
-      const source = object.geometry
-      const geometry = new THREE.BufferGeometry()
-      geometry.setAttribute('position', source.attributes.position.clone())
-      if (source.attributes.normal) geometry.setAttribute('normal', source.attributes.normal.clone())
-      else geometry.computeVertexNormals()
-      // Every part needs the same attributes to merge; an untextured part gets zero UVs.
-      geometry.setAttribute('uv', source.attributes.uv?.clone() ?? new THREE.BufferAttribute(new Float32Array(source.attributes.position.count * 2), 2))
-      geometry.setIndex(source.index ? source.index.clone() : [...Array(source.attributes.position.count).keys()])
-      geometry.applyMatrix4(toFan.copy(fan.matrixWorld).invert().multiply(object.matrixWorld))
-      if (!models[index]) models[index] = []
-      models[index].push({ geometry, material })
-    })
+    const { models, sources } = kitModels(gltf.scene, prefix)
     const materials = sources.map(source => {
       const material = source.clone()
       material.side = doubleSided ? THREE.DoubleSide : THREE.FrontSide
@@ -1101,7 +798,7 @@ function useSwayKit(kit, sway, caustics, debugLodView, { prefix = 'fan', doubleS
       applyCoralSway(material, sway, caustics)
       return material
     })
-    return { models: models.filter(Boolean), materials }
+    return { models, materials }
   }, [gltf, sway, caustics, prefix, doubleSided])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
   // Swaying corals have one source detail level. Preserve their sway shader when toggling the
@@ -1133,7 +830,7 @@ function placedSwayParts(colony, parts, { direction, amplitude, reach, up = null
 // setCoralSurfaces), one per fan, so a fan blocks a fish's site rays like rock. No reef mode
 // visits the `fan` form yet (docs/reef-behavior.md, Coral forms); fish steer round them.
 function fanReefSurfaces(landscape, fans, models) {
-  const cached = FAN_REEF_SURFACES.get(fans)
+  const cached = FAN_REEF_SURFACES.get(landscape)
   if (cached) return cached
   const reach = landscape.reefReach
   const geometries = []
@@ -1155,7 +852,7 @@ function fanReefSurfaces(landscape, fans, models) {
     metas.push({ form: 'fan', centre: base.clone(), top: base.y + fan.height, radius: fan.width / 2, normal: fan.normal.clone() })
   }
   const result = { geometries, metas }
-  FAN_REEF_SURFACES.set(fans, result)
+  FAN_REEF_SURFACES.set(landscape, result)
   return result
 }
 
@@ -1163,17 +860,12 @@ function fanReefSurfaces(landscape, fans, models) {
 // reef's other rocks, clear of the tables (seaFanPlacement.js), merged per material and square
 // chunk, swaying in the surge. Each fan joins the fish's rock obstacles and blocks their site
 // rays. The brain corals and the staghorn are placed after them, clear of them (AfterFans).
-function SeaFans({ landscape, clusters, tables, sightRocks, coralRocks, environmentId, debugLodView }) {
+function SeaFans({ landscape, fans, debugLodView }) {
   const { kit, sway } = landscape.seaFans
   const { models, materials } = useSwayKit(kit, sway, landscape.caustics, debugLodView)
   useSwayClock()
-  const fans = useSlicedPlacement(PLACED_SEA_FANS, landscape, () => {
-    const measures = models.map(parts => measureFan(parts.map(part => ({ geometry: part.geometry, masked: materials[part.material].alphaTest > 0 }))))
-    return placeSeaFans(landscape, clusters, tables, measures, landscape.view, sightRocks, coralRocks)
-  }, [models, materials, clusters, tables, sightRocks, coralRocks], environmentId)
 
   const { merged, obstacles } = useMemo(() => {
-    if (!fans) return { merged: [], obstacles: [] }
     const groups = new Map()
     for (const fan of fans) {
       const chunk = `${Math.floor(fan.base.x / kit.chunkWU)}:${Math.floor(fan.base.z / kit.chunkWU)}`
@@ -1197,9 +889,9 @@ function SeaFans({ landscape, clusters, tables, sightRocks, coralRocks, environm
   }, [kit, models, sway, landscape, fans])
 
   useExtraObstacles(obstacles)
-  const reefFans = useMemo(() => (fans ? fanReefSurfaces(landscape, fans, models) : null), [landscape, fans, models])
+  const reefFans = useMemo(() => fanReefSurfaces(landscape, fans, models), [landscape, fans, models])
   useLayoutEffect(() => {
-    if (!reefFans?.geometries.length) return undefined
+    if (!reefFans.geometries.length) return undefined
     const owner = setCoralSurfaces(reefFans.geometries, reefFans.metas)
     return () => clearCoralSurfaces(owner)
   }, [reefFans])
@@ -1208,7 +900,6 @@ function SeaFans({ landscape, clusters, tables, sightRocks, coralRocks, environm
   return (
     <>
       {merged.map(part => <mesh key={part.key} geometry={part.geometry} material={materials[part.material]} />)}
-      {fans && <AfterFans landscape={landscape} clusters={clusters} tables={tables} fans={fans} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />}
     </>
   )
 }
@@ -1233,11 +924,7 @@ export default function Landscape({ landscape, environmentId, debugLodView = fal
   const { kit } = landscape
   const gltf = useGLTF(kit.path)
   const textures = useTexture(kit.textures)
-  const rocks = useMemo(() => {
-    const byName = {}
-    gltf.scene.traverse(object => { if (object.isMesh) byName[object.name] = object.geometry })
-    return byName
-  }, [gltf])
+  const rocks = useMemo(() => meshesByName(gltf.scene), [gltf])
 
   const material = useMemo(() => {
     for (const texture of Object.values(textures)) {
@@ -1257,9 +944,7 @@ export default function Landscape({ landscape, environmentId, debugLodView = fal
   }, [textures, landscape.rockShade, landscape.caustics])
   const debugMaterials = useMemo(() => [material], [material])
   useLodDebugMaterials(debugMaterials, debugLodView)
-  const { chunks, reefSurfaces, coralRocks } = useMemo(() => builtLandscape(landscape, gltf, rocks), [landscape, gltf, rocks])
-  // Every drawn rock, for the sea fans' sight test (seaFanPlacement.js).
-  const sightRocks = useMemo(() => chunks.map(chunk => chunk.geometry), [chunks])
+  const { chunks, reefSurfaces } = useMemo(() => builtLandscape(landscape, gltf, rocks), [landscape, gltf, rocks])
 
   // Built imperatively, so R3F won't dispose them; free their GPU copies when the tank
   // unmounts. The chunks stay cached (builtLandscape): three uploads them again on a return visit.
@@ -1270,15 +955,15 @@ export default function Landscape({ landscape, environmentId, debugLodView = fal
     const owner = setReefSurfaces(reefSurfaces, landscape.view)
     return () => clearReefSurfaces(owner)
   }, [reefSurfaces, landscape.view])
-  // The reef surfaces and the rocks corals grow on stay cached with the chunks; they are only
-  // raycast, never drawn, so there is nothing on the GPU to free.
+  // The reef surfaces stay cached with the chunks; they are only raycast, never drawn, so there is
+  // nothing on the GPU to free.
 
   return (
     <group>
       {chunks.map(chunk => <mesh key={chunk.key} geometry={chunk.geometry} material={material} />)}
       {landscape.corals && (
         <Suspense fallback={null}>
-          <Corals landscape={landscape} coralRocks={coralRocks} sightRocks={sightRocks} environmentId={environmentId} debugLodView={debugLodView} />
+          <Corals landscape={landscape} environmentId={environmentId} debugLodView={debugLodView} />
         </Suspense>
       )}
     </group>
@@ -1297,33 +982,11 @@ const unsubscribeRetirement = environmentLoader.onRetire((id, current) => {
   const disposeGeometry = geometry => { geometry.disposeBoundsTree?.(); geometry.dispose() }
   const built = BUILT_LANDSCAPES.get(landscape)
   for (const chunk of built?.result.chunks ?? []) disposeGeometry(chunk.geometry)
-  const placed = new Set([...(built?.result.reefSurfaces ?? []), ...[...(built?.result.coralRocks.values() ?? [])].flat()])
-  for (const geometry of placed) disposeGeometry(geometry)
-  const corals = PLACED_CORALS.get(landscape)
-  const surfaces = corals && CORAL_REEF_SURFACES.get(corals)
-  for (const geometry of surfaces?.geometries ?? []) disposeGeometry(geometry)
-  if (corals) CORAL_REEF_SURFACES.delete(corals)
-  for (const geometry of THICKET_REEF_SURFACES.get(landscape)?.geometries ?? []) disposeGeometry(geometry)
-  const fans = PLACED_SEA_FANS.get(landscape)
-  for (const geometry of (fans && FAN_REEF_SURFACES.get(fans)?.geometries) ?? []) disposeGeometry(geometry)
-  if (fans) FAN_REEF_SURFACES.delete(fans)
-  PLACED_SEA_FANS.delete(landscape)
-  const mounds = PLACED_BRAIN_CORALS.get(landscape)
-  for (const geometry of (mounds && MOUND_REEF_SURFACES.get(mounds)?.geometries) ?? []) disposeGeometry(geometry)
-  if (mounds) MOUND_REEF_SURFACES.delete(mounds)
-  PLACED_BRAIN_CORALS.delete(landscape)
-  const bushes = PLACED_CAULIFLOWER_CORALS.get(landscape)
-  for (const geometry of (bushes && BUSH_REEF_SURFACES.get(bushes)?.geometries) ?? []) disposeGeometry(geometry)
-  if (bushes) BUSH_REEF_SURFACES.delete(bushes)
-  PLACED_CAULIFLOWER_CORALS.delete(landscape)
-  const toadstools = PLACED_LEATHER_CORALS.get(landscape)
-  for (const geometry of (toadstools && TOADSTOOL_REEF_SURFACES.get(toadstools)?.geometries) ?? []) disposeGeometry(geometry)
-  if (toadstools) TOADSTOOL_REEF_SURFACES.delete(toadstools)
-  PLACED_LEATHER_CORALS.delete(landscape)
-  PLACED_GIANT_CLAMS.delete(landscape)
+  for (const geometry of built?.result.reefSurfaces ?? []) disposeGeometry(geometry)
   BUILT_LANDSCAPES.delete(landscape)
-  PLACED_CORALS.delete(landscape)
-  PLACED_STAGHORN.delete(landscape)
-  THICKET_REEF_SURFACES.delete(landscape)
+  for (const surfaces of [CORAL_REEF_SURFACES, FAN_REEF_SURFACES, MOUND_REEF_SURFACES, BUSH_REEF_SURFACES, TOADSTOOL_REEF_SURFACES, THICKET_REEF_SURFACES]) {
+    for (const geometry of surfaces.get(landscape)?.geometries ?? []) disposeGeometry(geometry)
+    surfaces.delete(landscape)
+  }
 })
 if (import.meta.hot) import.meta.hot.dispose(unsubscribeRetirement)

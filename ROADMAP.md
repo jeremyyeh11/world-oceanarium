@@ -13,6 +13,13 @@ Status labels:
 
 ## Current work
 
+### The Reefs' baked corals
+
+Status: `Current in development` — `v0.50.3-dev_1` (2026-12-22), from the load audit of `v0.50.1`.
+
+- [x] Coral and clam placement solved ahead of time (`npm run bake:corals`) with a stale-file test in CI.
+- [ ] Jeremy compares The Reefs on the Vercel preview with production, and the time to enter it on a phone.
+
 ### Yellowfin Tuna follow-ups
 
 Status: `Next` — after clean `v0.40.0`, accepted from `v0.40.0-dev_6` on 2026-10-27.

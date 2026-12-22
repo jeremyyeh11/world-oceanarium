@@ -35,6 +35,7 @@ Several agents work on this repo (Claude, Codex, Hermes and others), alongside J
   - `npm run build`
   - `npm run preview`
   - `npm run backup:creatures` before/after direct creature-data writes
+  - `npm run bake:corals` after changing a reef's rocks, corals or their placement
 
 Important paths:
 
@@ -61,6 +62,7 @@ Important paths:
 - `src/components/brainCoralPlacement.js` — brain corals (*Platygyra daedalea*) as boulders on the ledges and at the feet of the table corals' bommies, placed after the tables and sea fans and before the staghorn (which keeps clear of them, `inMound`), each a `mound` to the reef fish. A colony is only spun about its vertical and leant a little, never turned over; the underside below its origin stays buried. Kit and Atlas specimen from `scripts/build-brain-coral-kit.py` (whose header holds the model contract) and `scripts/build-brain-coral-atlas.py`
 - `src/components/cauliflowerCoralPlacement.js` — cauliflower corals (*Pocillopora meandrina*) as small bushes on the tops and upper shoulders of the table corals' bommies and on visible front rock ledges, singly or in loose groups, never on the sand, placed after the brain corals and before the staghorn (which keeps clear of them, `inBush`); each bommie's bushes are one `thicket` to the reef fish, with a separate site for a front colony away from a bommie (Landscape.jsx `bushReefSurfaces`). A colony's stalk below its neck is buried in the rock. Kit and Atlas specimen from `scripts/build-cauliflower-coral-kit.py` (whose header holds the model contract) and `scripts/build-cauliflower-coral-atlas.py`
 - `src/components/leatherCoralPlacement.js` — leather corals (*Sarcophyton glaucum*) as toadstools on the low ledges and at the feet of the table corals' bommies, one colour a bommie, placed after the cauliflower corals and before the staghorn (which keeps clear of them, `inToadstool`); swaying along the current via `src/utils/coralSway.js` (`docs/procedural/coral-sway.md`, which holds the model contract). Toxic, so a `toadstool` to the reef fish: solid but never visited. Kit and Atlas specimen from `scripts/build-leather-coral-kit.py` and `scripts/build-leather-coral-atlas.py`
+- `scripts/bake-corals.mjs` (`npm run bake:corals`) — solves where every coral and clam of a landscape stands (`src/components/solveCorals.js`, which runs the `*Placement.js` modules in order and never ships to the browser) and writes `public/models/landscape/reef-corals.json`, which the tank reads through `src/components/bakedCorals.js`. Run it and commit the file after changing a landscape's rocks, view or coral settings, a rock or coral kit GLB, or a placement module; `tests/bakedCorals.test.mjs` fails until you do. A new coral form also needs its fields in `bakedCorals.js`
 - `src/version.js` — visible bottom-right version label
 - `CHANGELOG.md` — categorized release-bucket notes
 - `ROADMAP.md` — active TODOs, release blockers, and review follow-ups ordered by current work, priority, then chronology

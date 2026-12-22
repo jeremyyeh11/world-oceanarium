@@ -13,6 +13,16 @@ Status labels:
 
 ## Current work
 
+### Lighting redesign
+
+Status: `Current in development` — `v0.52.0-dev_1`, branch `feat/lighting-redesign` ·
+[Contract](docs/lighting.md).
+
+- [x] Sun shadows, ambient occlusion, water surface and per-reserve looks in all three reserves.
+- [ ] Jeremy review of each reserve on a phone, against `?lighting=classic`.
+- [ ] Measure frame rate on a physical phone.
+- [ ] On acceptance, remove the classic switch and the code only it uses (`docs/lighting.md`).
+
 ### Yellowfin Tuna follow-ups
 
 Status: `Next` — after clean `v0.40.0`, accepted from `v0.40.0-dev_6` on 2026-10-27.

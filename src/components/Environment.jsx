@@ -102,7 +102,7 @@ function NoiseFloor({ biome, landscape }) {
     // fog so orbiting the follow cam never reveals a hard rim — the floor reads as fading
     // into the horizon. The visible near-floor is unchanged (it sits well below the swim
     // zone and is already fog-dimmed), so this only affects grazing/low orbit angles.
-    <mesh ref={ref} rotation={[Math.PI / 2, 0, 0]} position={[0, floorY, 0]} material={material}>
+    <mesh ref={ref} userData={{ noSunShadow: true }} rotation={[Math.PI / 2, 0, 0]} position={[0, floorY, 0]} material={material}>
       {/* A landscape's hummocks and ripples need finer vertices (1.9 WU) than open water's. */}
       <planeGeometry args={[360, 360, landscape ? 192 : 96, landscape ? 192 : 96]} />
     </mesh>

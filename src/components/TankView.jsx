@@ -2,6 +2,10 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Camera from './Camera'
 import DiverCamera from './DiverCamera'
+import LightingPipeline from './LightingPipeline'
+import WaterCeiling from './WaterCeiling'
+import { LIGHTING_LOOKS } from '../data/lightingLooks'
+import { NEW_LIGHTING } from '../utils/lightingMode'
 import Biome from './Biome'
 import DebugPanel, { DebugDataStatus, DebugReadout } from './DebugPanel'
 import PerformanceDiagnostics from './PerformanceDiagnostics'
@@ -206,6 +210,12 @@ function isMobileInputSurface() {
 export default function TankView({ biome, tank = null, creatures, creatureDataLoading = false, creatureDataSource = 'unknown', creatureDataError = null, tankVisitSeed = 0, hidden = false, paused = false, screenshotMode = false, diverMode = false, onExitDiverMode = null, onBack, onOpenEncyclopedia }) {
   const environmentLoading = useEnvironmentLoading()
   const [selectedCreature, setSelectedCreature] = useState(null)
+  // The lighting redesign's settings for this reserve, or null for the classic look.
+  const look = NEW_LIGHTING ? LIGHTING_LOOKS[tank?.id] ?? null : null
+  const lighting = useMemo(() => {
+    const base = tank?.lighting ?? null
+    return look ? { density: 0.032, ...base, ...look } : base
+  }, [tank, look])
   const [focusedFishRef, setFocusedFishRef] = useState(null)
   const [debugMode, setDebugMode] = useState(false)
   const [debugView, setDebugView] = useState('focused')
@@ -760,11 +770,12 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
         {/* The canvas covers the screen, not the whole stage (StageWindow); .tank-canvas
             in index.css counters the stage's pan so it stays put. Unset here so r3f's
             inline position and size give way to that rule. */}
-        <Canvas className="tank-canvas" style={{ position: undefined, width: undefined, height: undefined }} camera={{ fov: 61, near: 0.1, far: 200 }} dpr={[1, 1.5]} frameloop={paused ? 'never' : 'always'} onPointerMissed={zoomActive ? undefined : releaseFocus}>
+        <Canvas className="tank-canvas" style={{ position: undefined, width: undefined, height: undefined }} camera={{ fov: 61, near: 0.1, far: 200 }} dpr={[1, 1.5]} shadows={look ? 'percentage' : false} frameloop={paused ? 'never' : 'always'} onPointerMissed={zoomActive ? undefined : releaseFocus}>
           <ResumeClock paused={paused} />
           {diagnosticsActive && <PerformanceDiagnostics onSample={setPerformanceStats} />}
           <StageWindow panRef={stagePanRef} maxAspect={tank?.camera?.maxStageAspect} />
-          <SceneLighting biome={biome.id} seed={tank?.seed ?? 0} paletteOverrides={tank?.lighting ?? null} />
+          <SceneLighting biome={biome.id} seed={tank?.seed ?? 0} paletteOverrides={lighting} />
+          {look && <LightingPipeline occlusion={look.occlusion} density={lighting.density} />}
           <Camera
             biome={biome.id}
             landscape={landscapeForTank(tank)}
@@ -810,12 +821,12 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
             onCreatureReady={registerCreatureRef}
             onRuntimeRecoveryNeeded={releaseFocusForRuntimeRecovery}
           />}
-          <WaterSurface
+          {look ? <WaterCeiling key={`water-${tank.id}`} seed={tank.seed} water={look.water} density={lighting.density} /> : <WaterSurface
             biome={biome.id}
             seed={tank?.seed ?? 0}
             color={tank?.lighting?.surfaceColor}
             attenuationColor={tank?.lighting?.surfaceAttenuationColor}
-          />
+          />}
           {/* A tank can turn the light shafts off (`lighting.godRays: false`, The Reefs). */}
           <UnderwaterFX biome={biome.id} showGodRays={!zoomActive && defaultCameraSettled && tank?.lighting?.godRays !== false} />
           {/* Shader preparation belongs to this mounted renderer; decoded assets alone
@@ -830,8 +841,9 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
         </Canvas>
       </div>
 
-      <div className="tank-top-exposure" aria-hidden="true" />
-      <div className="tank-depth-absorption" aria-hidden="true" />
+      {/* The classic look's screen tints; the redesign lights the water itself. */}
+      {!look && <div className="tank-top-exposure" aria-hidden="true" />}
+      {!look && <div className="tank-depth-absorption" aria-hidden="true" />}
 
       {screenshotMode && (
         <svg className="screenshot-grain" aria-hidden="true" focusable="false">

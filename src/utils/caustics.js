@@ -107,6 +107,13 @@ export function applyCaustics(shader, settings) {
           float causticB = texture2D(uCausticMap, causticUv * 1.37 + vec2(0.31, 0.57) - drift * vec2(0.52, 0.81)).r;
           float caustic = min(causticA, causticB);
           float causticDepth = mix(${f(depthShare)}, 1.0, smoothstep(${f(depthLow)}, ${f(depthHigh)}, vCausticWorld.y));
+          // The net is sunlight, so a shadow takes it too.
+          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+            if (receiveShadow) {
+              DirectionalLightShadow causticSun = directionalLightShadows[0];
+              caustic *= getShadow(directionalShadowMap[0], causticSun.shadowMapSize, causticSun.shadowIntensity, causticSun.shadowBias, causticSun.shadowRadius, vDirectionalShadowCoord[0]);
+            }
+          #endif
           totalEmissiveRadiance += vec3(${f(r)}, ${f(g)}, ${f(b)}) * diffuseColor.rgb * caustic * causticFacing * causticFade * causticDepth * ${f(settings.strength)};
         }
       }`)

@@ -8,6 +8,20 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
+## v0.52.0 — Lighting redesign
+
+Status: in development (`v0.52.0-dev_1`), branch `feat/lighting-redesign`. Awaiting Jeremy's review.
+Contract, settings and measurements: `docs/lighting.md`.
+
+### Lighting and water
+
+- All three reserves gain a shadow-casting sun, ambient occlusion and a new underwater surface with
+  a sky window, a mirrored rim and moving ripples.
+- Removed the two full-screen CSS tints that darkened the lower part of every reserve.
+- The Open Sea gains height fog. Reflections use a per-reserve sky-to-deep gradient.
+- Phones and tablets use a smaller shadow map, redrawn less often, and fewer occlusion samples.
+- `?lighting=classic` shows the previous look for comparison during review.
+
 ## v0.50.1 — Release audit follow-ups
 
 Status: clean `v0.50.1` (2026-11-10), accepted from `v0.50.1-dev_1`, branch `fix/audit-follow-ups`,

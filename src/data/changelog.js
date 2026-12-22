@@ -8,6 +8,16 @@
 // Each change is `new` (something to see or do) or `fix` (something that was wrong).
 export const VISITOR_CHANGELOG = [
   {
+    version: 'v0.52.0',
+    date: '2026-12-22',
+    title: 'New light in every reserve',
+    changes: [
+      ['new', 'Sunlight now casts shadows across the rocks, sand, corals and animals.'],
+      ['new', 'Look up to see the sky through a rippling window in the water surface.'],
+      ['fix', 'The lower part of each reserve is no longer dimmed, so colours near the seabed show clearly.'],
+    ],
+  },
+  {
     version: 'v0.50.1',
     date: '2026-11-10',
     title: 'Turtles and a young manta in The Shallows',

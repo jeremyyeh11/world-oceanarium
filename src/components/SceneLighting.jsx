@@ -1,7 +1,10 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { disableHeightFog, enableHeightFog } from '../utils/heightFog'
+import { fishShadowUniforms } from '../utils/fishSituationalLight'
+import { LITE_GPU } from '../utils/lightingMode'
+import { SUN_DIRECTION } from '../utils/sun'
 
 // Baseline tank lighting: generated HDRI-equivalent environment, ACES tone mapping,
 // hemisphere/key/fill lights, and exponential water-depth fade. New tanks should add
@@ -171,13 +174,40 @@ function paintEquirectGradient({ envTop, envHorizon, envDeep }, { stops = null, 
   return texture
 }
 
+// The sun with real shadows (palette `shadow`, docs/lighting.md): the same direction as the plain
+// key light, stood off far enough that its shadow camera covers the reserve's visible middle.
+const SUN_DISTANCE = 110
+
+function ShadowSun({ color, intensity, shadow }) {
+  const light = useRef(null)
+  const { center, halfSize, intensity: shade } = shadow
+  useEffect(() => {
+    const sun = light.current
+    sun.target.position.set(...center)
+    sun.position.copy(SUN_DIRECTION).multiplyScalar(SUN_DISTANCE).add(sun.target.position)
+    sun.target.updateMatrixWorld()
+    const { camera, mapSize } = sun.shadow
+    Object.assign(camera, { left: -halfSize, right: halfSize, top: halfSize, bottom: -halfSize, near: 10, far: 230 })
+    camera.updateProjectionMatrix()
+    mapSize.setScalar(LITE_GPU ? 1024 : 2048)
+    sun.shadow.map?.dispose()
+    sun.shadow.map = null
+    Object.assign(sun.shadow, { intensity: shade, radius: 2.5, bias: -0.0006, normalBias: 0.06 })
+    // The painted shade under the big animals (fishSituationalLight.js) would count twice.
+    const painted = fishShadowUniforms.uFishShadowStrength.value
+    fishShadowUniforms.uFishShadowStrength.value = 0
+    return () => { fishShadowUniforms.uFishShadowStrength.value = painted }
+  }, [center, halfSize, shade])
+  return <directionalLight ref={light} castShadow color={color} intensity={intensity} />
+}
+
 export default function SceneLighting({ biome = 'ocean', seed = 0, paletteOverrides = null }) {
   const { scene, gl } = useThree()
   const palette = useMemo(
     () => ({ ...(PALETTES[biome] ?? PALETTES.ocean), ...(paletteOverrides ?? {}) }),
     [biome, paletteOverrides],
   )
-  const envTexture = useMemo(() => paintEquirectGradient(palette), [palette])
+  const envTexture = useMemo(() => paintEquirectGradient(palette, palette.envStops ? { stops: palette.envStops, beamAlpha: 0 } : undefined), [palette])
   const backgroundTexture = useMemo(
     () => (palette.backgroundStops
       ? paintEquirectGradient(palette, { stops: palette.backgroundStops, beamAlpha: palette.backgroundBeamAlpha ?? 0.18, mottle: palette.backgroundMottle ?? 1, blur: palette.backgroundBlur ?? 10, rng: mulberry32((seed >>> 0) || 1) })
@@ -232,8 +262,10 @@ export default function SceneLighting({ biome = 'ocean', seed = 0, paletteOverri
     <>
       {!backgroundTexture && <color attach="background" args={[palette.fog]} />}
       <fogExp2 attach="fog" args={[palette.fog, palette.density]} />
-      <hemisphereLight args={[palette.hemiSky, palette.hemiGround, biome === 'tropical-river' ? 1.55 : 1.35]} />
-      <directionalLight position={[-8, 12, 8]} intensity={biome === 'tropical-river' ? 1.9 : 1.65} color={palette.key} />
+      <hemisphereLight args={[palette.hemiSky, palette.hemiGround, palette.skyIntensity ?? (biome === 'tropical-river' ? 1.55 : 1.35)]} />
+      {palette.shadow
+        ? <ShadowSun color={palette.key} intensity={palette.sunIntensity} shadow={palette.shadow} />
+        : <directionalLight position={[-8, 12, 8]} intensity={biome === 'tropical-river' ? 1.9 : 1.65} color={palette.key} />}
       <directionalLight position={[7, -2, 5]} intensity={0.55} color={palette.fill} />
       <pointLight position={[0, 4, 6]} intensity={0.7} distance={26} decay={1.7} color={palette.envHorizon} />
     </>

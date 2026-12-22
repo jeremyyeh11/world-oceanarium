@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { useEnvironmentGLTF as useGLTF, useEnvironmentSourceLease } from '../hooks/useEnvironmentLoading'
+import { assetUrl } from '../utils/assetUrl'
 import * as THREE from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { BIOMES, SPECIES, WORLD_UNIT_METERS } from '../data/species'
@@ -955,7 +956,7 @@ function SpeciesThumbnail({ species, index }) {
       {species.atlasThumbnail
         // The tiles are wider than tall (64 x 46 on a phone), so they show a band of the image;
         // `atlasThumbnailPosition` picks which band, to frame the fish.
-        ? <img src={species.atlasThumbnail} alt="" loading="lazy" style={species.atlasThumbnailPosition ? { objectPosition: species.atlasThumbnailPosition } : undefined} />
+        ? <img src={assetUrl(species.atlasThumbnail)} alt="" loading="lazy" style={species.atlasThumbnailPosition ? { objectPosition: species.atlasThumbnailPosition } : undefined} />
         : <span>{initials}</span>}
     </div>
   )

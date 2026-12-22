@@ -486,7 +486,7 @@ export const SPECIES = [
       social: 'Schooling',
     },
     description: 'A small, fast-schooling Indo-West Pacific sardinella with a slender silver body and a row of gold-to-dark flank spots. It lives in coastal waters and lagoons, feeding mostly on plankton, and reads in the reserve as a quick flicker of many bodies rather than a lone specimen.',
-    atlasThumbnail: '/atlas/amblygaster-sirm-thumbnail.png',
+    atlasThumbnail: '/atlas/amblygaster-sirm-thumbnail.webp',
     adultLengthRangeMeters: [0.15, 0.27],
     maxBodyLengthMeters: 0.27,
     swim: {
@@ -621,7 +621,7 @@ export const SPECIES = [
       diet: 'Fish + squid',
       social: 'Solo / pairs',
     },
-    atlasThumbnail: '/atlas/coryphaena-hippurus-thumbnail.png',
+    atlasThumbnail: '/atlas/coryphaena-hippurus-thumbnail.webp',
     description: 'A fast, flashing open-ocean hunter with a long dorsal fin, forked tail, and electric blue-green body that can flare brighter when excited. Adult Mahi-mahi cruise warm surface waters alone or in pairs, often gathering around floating cover before breaking into quick prey-chasing runs; juveniles may form larger schools.',
     adultLengthRangeMeters: [0.91, 2.1],
     maxBodyLengthMeters: 2.1,
@@ -836,7 +836,7 @@ export const SPECIES = [
       social: 'Solitary',
     },
     description: 'A lean, metallic-blue lamnid built for fast open-water pursuit. The shortfin mako should read as a committed pelagic hunter: long glides, rare sharp acceleration, and broad turns that carry its body through the water rather than twitching like a small schooling fish.',
-    atlasThumbnail: '/atlas/isurus-oxyrinchus-thumbnail.png',
+    atlasThumbnail: '/atlas/isurus-oxyrinchus-thumbnail.webp',
     adultLengthRangeMeters: [2.0, 4.45],
     maxBodyLengthMeters: 4.45,
     swim: {
@@ -1015,7 +1015,7 @@ export const SPECIES = [
     description: 'The giant sunfish rows its tall dorsal and anal fins together, usually traveling alone through open water after maturity. Also known as the bumphead sunfish and Ramsay\'s sunfish, it can briefly aggregate to broadcast spawn before returning to solitary cruising, deep soft-bodied prey hunts, and sideways surface basking.',
     adultLengthRangeMeters: [1.6, 3.3],
     maxBodyLengthMeters: 3.3,
-    atlasThumbnail: '/atlas/mola-alexandrini-thumbnail.png',
+    atlasThumbnail: '/atlas/mola-alexandrini-thumbnail.webp',
     swim: {
       // World Oceanarium scale: 1 WU = 25 cm. Adults render at their factual size:
       // Mola alexandrini reaches ~3.3 m total length = 13.2 WU (matches the Atlas female average).
@@ -1142,7 +1142,7 @@ export const SPECIES = [
     family: 'Echeneidae',
     alternateNames: ['Sharksucker', 'Suckerfish'],
     // Jeremy's close-up capture from the tank (2026-09-28): the head reads at tile size.
-    atlasThumbnail: '/atlas/echeneis-naucrates-thumbnail.png',
+    atlasThumbnail: '/atlas/echeneis-naucrates-thumbnail.webp',
     // With its fins hanging down, the fish's centre sits ~56% of the way down the photo; showing
     // a band from lower in it centres the fish in the wide tile (Jeremy's review, mobile).
     atlasThumbnailPosition: '50% 72%',
@@ -1256,7 +1256,7 @@ export const SPECIES = [
     family: 'Echeneidae',
     alternateNames: [],
     // Jeremy's tank capture (2026-10-09): a full side-on body under the host's fins.
-    atlasThumbnail: '/atlas/echeneis-neucratoides-thumbnail.png',
+    atlasThumbnail: '/atlas/echeneis-neucratoides-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -1362,7 +1362,7 @@ export const SPECIES = [
     family: 'Echeneidae',
     alternateNames: ['Shark sucker', 'Remora'],
     // Rendered in the dev tank (2026-11-01): the head and its big disc, three-quarter from above.
-    atlasThumbnail: '/atlas/remora-remora-thumbnail.png',
+    atlasThumbnail: '/atlas/remora-remora-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -1470,7 +1470,7 @@ export const SPECIES = [
     family: 'Echeneidae',
     alternateNames: ['White remora'],
     // Rendered in the dev tank (2026-10-30): a free swimmer, other fish hidden.
-    atlasThumbnail: '/atlas/remora-albescens-thumbnail.png',
+    atlasThumbnail: '/atlas/remora-albescens-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -1661,7 +1661,7 @@ export const SPECIES = [
     family: 'Echeneidae',
     alternateNames: [],
     // Rendered in the dev tank (2026-11-02) off the largest rider on the Mola.
-    atlasThumbnail: '/atlas/remora-brachyptera-thumbnail.png',
+    atlasThumbnail: '/atlas/remora-brachyptera-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -1931,7 +1931,7 @@ export const SPECIES = [
     family: 'Carangidae',
     alternateNames: ['Pilotfish'],
     // Tank capture (2026-10-11): a full side-on body of fish 306.
-    atlasThumbnail: '/atlas/naucrates-ductor-thumbnail.png',
+    atlasThumbnail: '/atlas/naucrates-ductor-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // Small groups in the wild, but each one holds its own station round the host, so it runs
@@ -2096,7 +2096,7 @@ export const SPECIES = [
     family: 'Chaetodontidae',
     alternateNames: ['Pennant Coralfish', 'Bannerfish'],
     // Tank capture (2026-10-11): a three-quarter view of fish 336, banner up over the back.
-    atlasThumbnail: '/atlas/heniochus-acuminatus-thumbnail.png',
+    atlasThumbnail: '/atlas/heniochus-acuminatus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // Adults go in pairs, not schools, so it runs the solo-agent path (followers must). Biome
@@ -2285,7 +2285,7 @@ export const SPECIES = [
     family: 'Chaetodontidae',
     alternateNames: ['Raccoon Fish', 'Halfmoon Butterflyfish'],
     // Rendered from the tank (2026-10-21): fish 422 alone, a three-quarter head view facing left.
-    atlasThumbnail: '/atlas/chaetodon-lunula-thumbnail.png',
+    atlasThumbnail: '/atlas/chaetodon-lunula-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // "Usually in pairs or small groups" (FishBase); groups of up to about 20. The tank holds
@@ -2451,7 +2451,7 @@ export const SPECIES = [
     family: 'Pomacanthidae',
     alternateNames: ['Imperator Angelfish'],
     // Tank capture (2026-10-13): fish 353 side-on, mask and yellow tail in frame.
-    atlasThumbnail: '/atlas/pomacanthus-imperator-thumbnail.png',
+    atlasThumbnail: '/atlas/pomacanthus-imperator-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // Adults keep to pairs, so like the bannerfish it roams as a solo agent and Biome pairs it.
@@ -2690,7 +2690,7 @@ export const SPECIES = [
     scientificName: 'Balistoides conspicillum',
     family: 'Balistidae',
     // Tank capture (2026-10-15): fish 406 side-on in The Drift, a pilot fish for scale.
-    atlasThumbnail: '/atlas/balistoides-conspicillum-thumbnail.png',
+    atlasThumbnail: '/atlas/balistoides-conspicillum-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // Adults are solitary; FishBase records pairs only for spawning, so no `pairBonded`.
@@ -2863,7 +2863,7 @@ export const SPECIES = [
     alternateNames: [],
     // Tank render (2026-10-16, dev_3): fish 410's head in three-quarter view, the other fish and
     // particles hidden for the frame so nothing else is in the water.
-    atlasThumbnail: '/atlas/rhincodon-typus-thumbnail.png',
+    atlasThumbnail: '/atlas/rhincodon-typus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -3048,7 +3048,7 @@ export const SPECIES = [
     family: 'Epinephelidae',
     // Texture photo: Rickard Zerpe, credited in IMAGE_CREDITS.
     // Rendered tile (2026-10-18): fish 414 alone in open water, three-quarter head facing left.
-    atlasThumbnail: '/atlas/plectropomus-areolatus-thumbnail.png',
+    atlasThumbnail: '/atlas/plectropomus-areolatus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // FishBase calls it often shy; adults live spread out and only gather to spawn.
@@ -3225,7 +3225,7 @@ export const SPECIES = [
     family: 'Labridae',
     alternateNames: ['Napoleon Wrasse', 'Maori Wrasse'],
     // Rendered tile (2026-10-22): fish 458 alone in open water, three-quarter head facing left.
-    atlasThumbnail: '/atlas/crassilabrus-undulatus-thumbnail.png',
+    atlasThumbnail: '/atlas/crassilabrus-undulatus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // "Usually solitary but may occur in pairs" (FishBase); sometimes one male with smaller adults
@@ -3500,7 +3500,7 @@ export const SPECIES = [
       social: 'Schooling',
     },
     // Rendered in The Shallows with Jeremy's model, alone in frame (dev_2, 2026-10-24).
-    atlasThumbnail: '/atlas/mobula-munkiana-thumbnail.png',
+    atlasThumbnail: '/atlas/mobula-munkiana-thumbnail.webp',
     description: "One of the smallest devil rays, about a metre across, purplish-grey to brown above and white below, with short horn-like head fins, a small dorsal fin and a long whip of a tail with no sting. It sieves mysid shrimps and other plankton from the water in schools that can number many thousands, and groups leap clear of the surface one after another. It has a single pup at a time, and fishing for its gill plates has left it Vulnerable.",
     // Sizes are disc width (wingtip to wingtip), the measure rays are given in. FishBase lists a
     // 220 cm maximum from an older reference; recent papers give about 130 cm (Stewart et al.
@@ -3740,7 +3740,7 @@ export const SPECIES = [
       social: 'Solitary',
     },
     // Rendered in The Shallows from the follow camera, the devil rays hidden (dev_1, 2026-10-25).
-    atlasThumbnail: '/atlas/mobula-birostris-thumbnail.png',
+    atlasThumbnail: '/atlas/mobula-birostris-thumbnail.webp',
     description: "The largest ray in the world, up to about 7 m across, black above with white shoulder patches and white below with dark spots. It sieves plankton through its gills, holding its broad head fins unrolled like a funnel, and visits reef cleaning stations where small fish pick it clean. It has a single pup every few years, and fishing for its meat and gill plates has left it Endangered.",
     // Sizes are disc width. The Sharks and Rays profile gives "at least 700 cm"; FishBase's 910 cm
     // is an older record. FishBase's maturity width (380–460 cm) starts the adult range.
@@ -3913,7 +3913,7 @@ export const SPECIES = [
     family: 'Acroporidae',
     // Tile (2026-10-19): Jeremy's own capture of a table coral cluster in The Reefs, square-
     // cropped round the cluster and scaled to 470 px.
-    atlasThumbnail: '/atlas/acropora-hyacinthus-thumbnail.png',
+    atlasThumbnail: '/atlas/acropora-hyacinthus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -3994,7 +3994,7 @@ export const SPECIES = [
     // Tile (2026-10-20): an in-tank close-up of a bommie crowned with brown staghorn, blue on its
     // shoulder and tables at its foot, rendered square at 940 px with the tank's own renderer
     // and scaled to 470 px.
-    atlasThumbnail: '/atlas/acropora-muricata-thumbnail.png',
+    atlasThumbnail: '/atlas/acropora-muricata-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -4073,7 +4073,7 @@ export const SPECIES = [
     family: 'Subergorgiidae',
     // Tile (2026-10-26): the orange fan's top and trunk, three-quarter, against reef blue, rendered
     // square at 940 px in Blender from the Atlas model and scaled to 470 px.
-    atlasThumbnail: '/atlas/annella-mollis-thumbnail.png',
+    atlasThumbnail: '/atlas/annella-mollis-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -4143,7 +4143,7 @@ export const SPECIES = [
     alternateNames: ['Bluespine Unicorn', 'Unicorn Tang', 'Kala'],
     // Tile (2026-10-28): fish 841's head in three-quarter view, facing left, rendered in the dev
     // tank with the other fish hidden, square at 470 px (was a soft 400 px capture).
-    atlasThumbnail: '/atlas/naso-unicornis-thumbnail.png',
+    atlasThumbnail: '/atlas/naso-unicornis-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -4278,7 +4278,7 @@ export const SPECIES = [
     scientificName: 'Thunnus albacares',
     family: 'Scombridae',
     alternateNames: ['Yellowfin', 'Ahi', 'Kihada'],
-    atlasThumbnail: '/atlas/thunnus-albacares-thumbnail.png',
+    atlasThumbnail: '/atlas/thunnus-albacares-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: true,
@@ -4441,7 +4441,7 @@ export const SPECIES = [
     alternateNames: ['Golden Kingfish', 'Golden Jack'],
     // Tile (2026-10-29): fish 1157's head facing left, rendered in The Shallows with the other
     // fish hidden, square at 470 px.
-    atlasThumbnail: '/atlas/gnathanodon-speciosus-thumbnail.png',
+    atlasThumbnail: '/atlas/gnathanodon-speciosus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // Adults school, but each follower holds its own station round the host, so it runs the
@@ -4609,7 +4609,7 @@ export const SPECIES = [
     alternateNames: ['Lesser Valley Coral'],
     // Tile (2026-10-30): an in-tank close-up of the blue and brown colony on the sand by its rock,
     // rendered with the tank's own renderer and scaled to 470 px.
-    atlasThumbnail: '/atlas/platygyra-daedalea-thumbnail.png',
+    atlasThumbnail: '/atlas/platygyra-daedalea-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -4684,7 +4684,7 @@ export const SPECIES = [
     alternateNames: ['Bluefin Jack', 'Blue Trevally', 'Omilu'],
     // Tile (2026-11-01): fish 1182's head facing left, rendered from a little below in The Reefs
     // with the other fish hidden, square at 470 px.
-    atlasThumbnail: '/atlas/caranx-melampygus-thumbnail.png',
+    atlasThumbnail: '/atlas/caranx-melampygus-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     // Usually alone or a few together by day (Hobson 1974), and each follower holds its own
@@ -4883,7 +4883,7 @@ export const SPECIES = [
     family: 'Pocilloporidae',
     // Tile (2026-11-01): an in-tank close-up of two cream colonies on their ledge, rendered square at
     // 940 px with the tank's own renderer and scaled to 470 px.
-    atlasThumbnail: '/atlas/pocillopora-meandrina-thumbnail.png',
+    atlasThumbnail: '/atlas/pocillopora-meandrina-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -4977,7 +4977,7 @@ export const SPECIES = [
     // Tile (2026-11-02): the classic peach toadstool on its rock, three-quarter, against reef blue,
     // rendered square at 940 px in Blender from the Atlas model and scaled to 470 px, as the sea
     // fan's (the dev tank would not load in the preview over Remote Control).
-    atlasThumbnail: '/atlas/sarcophyton-glaucum-thumbnail.png',
+    atlasThumbnail: '/atlas/sarcophyton-glaucum-thumbnail.webp',
     biome: 'ocean',
     depthZone: 'epipelagic',
     schooling: false,
@@ -5123,7 +5123,7 @@ export const SPECIES = [
       diet: 'Sunlight & plankton',
       social: 'Solitary',
     },
-    atlasThumbnail: '/atlas/tridacna-gigas-thumbnail.png',
+    atlasThumbnail: '/atlas/tridacna-gigas-thumbnail.webp',
     description: 'The largest living clam, its shell up to 137 cm long. It lies open on the sand and rock of clear, shallow reefs, its mantle spread to the sun, yellowish brown to olive green with shimmering blue-green rings: algae living in the mantle make most of its food. Collected for food and shells across most of its range, it is Critically Endangered.',
     // The Atlas clam's shell, for the scale comparison: Jeremy's model at 1.11 m, an old adult past
     // the 80 cm common length (scripts/build-giant-clam-kit.py; the largest recorded is 137 cm).
@@ -5150,7 +5150,7 @@ export const SPECIES = [
   // development and two in production (2026-11-10). The male remains on hold.
   {
     id: 'chelonia-mydas',
-    atlasThumbnail: '/atlas/chelonia-mydas-thumbnail.png',
+    atlasThumbnail: '/atlas/chelonia-mydas-thumbnail.webp',
     name: 'East Pacific Green Turtle',
     scientificName: 'Chelonia mydas',
     family: 'Cheloniidae',

@@ -8,6 +8,25 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
+## v0.50.2 — Faster first load
+
+Status: in development, `v0.50.2-dev_1` (2026-12-22), branch `feat/faster-load`.
+
+### Loading
+
+- Fish and coral PNG textures are WebP at quality 95, same pixel size, alpha exact: 27 MB less
+  inside the GLBs. The Open Sea, the first reserve a phone loads, falls from about 17 MB to 4 MB.
+  Geometry is byte-identical (`scripts/convert-textures-webp.py` checks it). The 31 Atlas tiles
+  are WebP too: 7.9 MB to 1.2 MB. JPEGs were already efficient and are untouched.
+- The landing screen no longer downloads the whole Atlas (about 39 MB) in the background
+  (`atlasWarmup.js` removed). Tiles load when the Atlas opens and a model when it is picked, so
+  the first look at a species has a short wait.
+- Files keep for a year in the browser (`vercel.json`): the bundle by its hashed name, and models,
+  tiles, the sky map and reserve cards by a content hash in the URL (`src/utils/assetUrl.js`).
+- Pixelify Sans, Jersey 15 and IBM Plex Mono are served from the site (`src/fonts/`) instead of
+  Google Fonts, which held up the first paint.
+- `tests/textures.test.mjs` fails when a GLB carries a PNG over 100 KB or an Atlas tile is a PNG.
+
 ## v0.50.1 — Release audit follow-ups
 
 Status: clean `v0.50.1` (2026-11-10), accepted from `v0.50.1-dev_1`, branch `fix/audit-follow-ups`,

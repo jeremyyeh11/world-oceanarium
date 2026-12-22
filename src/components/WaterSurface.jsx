@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEnvironment } from '@react-three/drei'
 import * as THREE from 'three'
+import { assetUrl } from '../utils/assetUrl'
 import { hashString } from '../utils/hash'
 import { SURFACE_PLANE_Y, SURFACE_PLANE_X, SURFACE_PLANE_Z, SURFACE_PLANE_WIDTH, SURFACE_PLANE_DEPTH } from '../utils/waterSurfaceGeometry'
 
@@ -79,7 +80,7 @@ const SURFACE_WAVE_GLSL = /* glsl */ `
   }
 `
 
-const SURFACE_ENVIRONMENT = `${import.meta.env.BASE_URL}hdr/qwantani-puresky-1k.hdr`
+const SURFACE_ENVIRONMENT = assetUrl('/hdr/qwantani-puresky-1k.hdr')
 const SURFACE_PROGRAM_KEY = () => 'world-oceanarium-physical-gerstner-water-v8'
 
 // Defined in `../utils/waterSurfaceGeometry` so `.js` modules and the Node test

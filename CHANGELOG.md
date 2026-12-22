@@ -10,7 +10,8 @@ Versioning convention notes:
 
 ## v0.50.3 — The Reefs opens faster
 
-Status: in development, `v0.50.3-dev_1` (2026-12-22), branch `feat/bake-coral`, PR link pending.
+Status: in development, `v0.50.3-dev_1` (2026-12-22), branch `feat/bake-coral`,
+[PR #206](https://github.com/jeremyyeh11/world-oceanarium/pull/206).
 
 ### Loading
 

@@ -3,10 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { BoxGeometry, DoubleSide, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Vector3 } from 'three'
+import { positionLocal } from 'three/tsl'
 import { toNodeMaterial } from '../src/utils/nodeMaterial.js'
 const source = await readFile('src/components/Landscape.jsx', 'utf8')
 const result = await build({
-  stdin: { contents: source + '\nexport {mergeKitModels,staghornLods,applyCoralSway,installLodDebug};', resolveDir: fileURLToPath(new URL('../src/components/', import.meta.url)), loader: 'jsx' },
+  stdin: { contents: source + '\nexport {mergeKitModels,staghornLods,applyCoralSway,installLodDebug};\nexport {SWAY_TIME} from "../utils/coralSway";', resolveDir: fileURLToPath(new URL('../src/components/', import.meta.url)), loader: 'jsx' },
   bundle: true, write: false, platform: 'node', format: 'esm', define: { 'import.meta.hot': 'false' },
   plugins: [{ name: 'landscape-context', setup(b) {
     b.onResolve({ filter: /^react$|^three-mesh-bvh$|^three(\/.*)?$/ }, args => ({ path: import.meta.resolve(args.path), external: true }))
@@ -14,7 +15,7 @@ const result = await build({
     b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: args.path.includes('environmentRuntime') ? 'export const environmentLoader={onRetire:()=>()=>{}}' : args.path.includes('useEnvironmentLoading') ? 'export const useEnvironmentGLTF=()=>{},useEnvironmentTextures=()=>{},useEnvironmentJSON=()=>{}' : 'export const useFrame=()=>{}' }))
   } }],
 })
-const { mergeKitModels, staghornLods, applyCoralSway, installLodDebug } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`).catch(error => { throw new Error(error.message) })
+const { mergeKitModels, staghornLods, applyCoralSway, installLodDebug, SWAY_TIME } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`).catch(error => { throw new Error(error.message) })
 const meshes = Object.fromEntries(['hi','lo','far','min'].map(tier => [`coral_${tier}`, new BoxGeometry()]))
 const kit = { models: [{ name: 'coral' }], hiDetailDistance: 5, loDetailDistance: 20, farDetailDistance: 30, chunkWU: 100 }
 const items = [0, 10, 40].map(x => ({ model: 0, matrix: new Matrix4().makeTranslation(x, 0, 0), position: new Vector3(x, 0, 0) }))
@@ -46,8 +47,11 @@ assert.equal(fanMaterial.alphaTest, 0.4, 'the lattice keeps its alpha cut-out')
 assert.equal(applyCoralSway(fanMaterial, { period: 7, bend: 0.06, flutter: 0.25 }), fanMaterial, 'a node material is changed in place')
 const { positionNode, normalNode } = fanMaterial
 const attributes = new Set()
-positionNode.traverse(node => { if (node.isNode && node.getAttributeName) attributes.add(node.getAttributeName()) })
+const swayNodes = new Set()
+positionNode.traverse(node => { swayNodes.add(node); if (node.isNode && node.getAttributeName) attributes.add(node.getAttributeName()) })
 assert.ok(attributes.has('aSway') && attributes.has('aSwayFlex'), 'the sway reads its baked attributes')
+assert.ok(swayNodes.has(SWAY_TIME), 'and runs on the shared clock')
+assert.ok(positionNode.op === '+' && positionNode.aNode === positionLocal, 'it is added to where the coral stands')
 assert.ok(normalNode?.isNode, 'both faces of a fan are lit alike')
 const restoreFan = installLodDebug(fanMaterial, 4)
 assert.ok(fanMaterial.outputNode?.isNode)

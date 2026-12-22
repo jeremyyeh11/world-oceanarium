@@ -109,10 +109,9 @@ Tank fields:
 - `depthZone` — an existing `DEPTH_ZONES` id; drives the zone label / camera framing.
 - `seed` — a number giving the tank a distinct-but-stable **visual signature** (see
   "Visual signature" below).
-- `lighting` — optional palette overrides (any key from a `PALETTES` entry in
-  `SceneLighting.jsx`), plus `backgroundStops` for the selector card's swatch and
-  `godRays: false` to leave out the light shafts. The tank's look is in
-  `src/data/lightingLooks.js`.
+- `lighting` — optional `backgroundStops` for the selector card's swatch (or `envHorizon`,
+  its fallback colour) and `godRays: false` to leave out the light shafts. Nothing else set
+  here shows: sun, water and mood belong in the tank's entry in `src/data/lightingLooks.js`.
 - `species` — the explicit cast, by species id.
 
 The membership model is **hybrid**: tanks list species explicitly (deliberate
@@ -213,8 +212,8 @@ Files touched by this system:
 - `src/components/Biome.jsx` — tank-based creature filter
 - `src/components/Fish.jsx` — hydrates and continuously mirrors each creature's runtime snapshot
 - `src/components/fishRuntimeStore.js` — get-or-create snapshot store + live-id pruning
-- `src/components/TankView.jsx` — accepts `tank`, shows its name/description, threads seed + lighting to the scene
-- `src/components/SceneLighting.jsx` — the sun, the painted environment and the water; merges `lighting` overrides (`docs/lighting.md`)
+- `src/components/TankView.jsx` — accepts `tank`, shows its name/description, threads its seed and look to the scene
+- `src/components/SceneLighting.jsx` — the sun, the painted environment and the water, from the tank's look (`docs/lighting.md`)
 - `src/components/WaterCeiling.jsx` — the water surface from below; `seed` picks the tank's own stretch of ripples
 - `src/App.jsx` — `activeTankId` state, tank→biome resolution, switcher + description, and snapshot pruning after creature-data refresh
 - `src/index.css` — `.tank-switcher-dock` / `.tank-switcher` / `.tank-switch-button` styles (bottom-center)
@@ -227,8 +226,8 @@ driven by tank fields:
 - **`seed`** (scalable, zero art) — picks the tank's own stretch of surface ripples
   (`WaterCeiling.jsx`), so every tank is distinct and stable without hand-authoring.
 - **look** (deliberate art direction) — the tank's entry in `src/data/lightingLooks.js`:
-  sun, water colours, haze, contact shade and finish (`docs/lighting.md`). It is merged
-  over the biome palette and the tank's own `lighting`.
+  sun, water colours, haze, contact shade and finish (`docs/lighting.md`). A tank with
+  no entry borrows The Open Sea's.
 - **`camera`** (optional) — resting-camera overrides for the tank (any of `fov`, `y`, `z`,
   `lookY` from `DEFAULT_CAMERA_SETTINGS` in `Camera.jsx`). The Reefs uses `REEFS_VIEW` from
   `src/data/landscapes.js`, so its rock detail levels measure from the same viewpoint.
@@ -240,8 +239,8 @@ driven by tank fields:
   tank's deepest-roaming species (fish do not avoid rocks yet); the file header records
   the current clearances. Tanks without one keep the biome's open-water floor.
 
-Rule of thumb: give every tank a unique `seed`; reach for `lighting` only when a tank
-should feel meaningfully different in mood.
+Rule of thumb: give every tank a unique `seed`; give it its own entry in
+`lightingLooks.js` when it should feel meaningfully different in mood.
 
 The Shallows also opts into `landscape.seagrass`: soft-edged beds of narrow ribbon
 planes on its sand, leaving open sandy channels. `Seagrass.jsx` owns the generated

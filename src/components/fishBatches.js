@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { Fn, attribute, cross, dot, normalGeometry, normalLocal, normalize, positionGeometry, vec3, vec4 } from 'three/tsl'
+import { SUN_DIRECTION } from '../utils/sun.js'
 import { mirrorView } from '../utils/waterMirror.js'
 
 // Draws a whole school in one go. Each draw call costs the processor time however small the fish,
@@ -11,17 +12,19 @@ import { mirrorView } from '../utils/waterMirror.js'
 // batch copies its place, its motion values and its look once a frame. A fish that needs a shader
 // of its own (fading out, selected, too few of its kind) is simply drawn by itself.
 
-// Below this many, a batch saves less than it costs.
+// Below this many, a batch saves less than it costs to start. One that is up stays as long as its
+// tank, hidden while it is empty: dropping it throws its shaders away, to be built again in the
+// middle of a dive.
 const MIN_BATCH = 4
 // Per instance: three rows of its world matrix, then phase/speed/turn/burst, then its noise offset
 // and the motion's one extra value (hug or glide), then its brightness/saturation/warmth and how
 // open its shape key is.
 const ROW_NAMES = ['fishRowX', 'fishRowY', 'fishRowZ', 'fishState', 'fishExtra', 'fishTone']
 const STRIDE = ROW_NAMES.length * 4
-// How much wider than at rest a swimming part may reach, and how far outside the picture (WU) a
-// fish can be and still throw its shadow into it.
+// How much wider than at rest a swimming part may reach, and how far (WU) its shadow may fall: the
+// slanting way from the surface to the deepest sand of any reserve.
 const MOTION_REACH = 1.35
-const SHADOW_REACH = 5
+const SHADOW_REACH = 50
 
 const instanced = name => attribute(name, 'vec4')
 export const batchNoiseOffset = instanced('fishExtra').xyz
@@ -98,7 +101,11 @@ export function leaveBatch(mesh) {
   mesh.layers.set(0)
   group.members.splice(group.members.indexOf(mesh), 1)
   if (group.members.length > 0) return
-  dropBatch(group)
+  if (group.drawn) group.drawn.visible = false
+  else forgetGroup(group)
+}
+
+function forgetGroup(group) {
   groups.delete(group)
   group.owner.batches.delete(group.geometry)
 }
@@ -159,19 +166,30 @@ const frustum = new THREE.Frustum()
 const viewProjection = new THREE.Matrix4()
 const sphere = new THREE.Sphere()
 
+// The sun's shadow map is drawn from these same instances, so a fish out of the picture still counts
+// if its shadow may fall into it: is any of the way from the fish down the sunbeam in view?
+function shadowMayShow() {
+  for (const plane of frustum.planes) {
+    const from = plane.distanceToPoint(sphere.center)
+    const to = from - SHADOW_REACH * plane.normal.dot(SUN_DIRECTION)
+    if (Math.max(from, to) < -sphere.radius) return false
+  }
+  return true
+}
+
 function fillBatch(group, drawn) {
   const { geometry } = drawn
   const { data } = geometry.attributes.fishState
   const { array } = data
-  const reach = drawn.castShadow ? SHADOW_REACH : 0
   let count = 0
   for (let i = 0; i < group.members.length; i += 1) {
     const mesh = group.members[i]
     const m = mesh.matrixWorld.elements
     sphere.copy(group.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld)
-    sphere.radius = sphere.radius * MOTION_REACH + reach
+    sphere.radius *= MOTION_REACH
     // Its reflection in the surface may be in view when it is not.
-    if (!frustum.intersectsSphere(sphere) && !(mirrorView.active && mirrorView.frustum.intersectsSphere(sphere))) continue
+    if (!(drawn.castShadow ? shadowMayShow() : frustum.intersectsSphere(sphere))
+      && !(mirrorView.active && mirrorView.frustum.intersectsSphere(sphere))) continue
     let at = count * STRIDE
     for (let row = 0; row < 3; row += 1) {
       array[at++] = m[row]
@@ -226,10 +244,7 @@ export class FishBatches extends THREE.Group {
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem, camera.reversedDepth)
     for (const group of groups) {
-      if (group.members.length < MIN_BATCH) {
-        dropBatch(group)
-        continue
-      }
+      if (group.members.length < (group.drawn ? 1 : MIN_BATCH)) continue
       const drawn = drawnBatch(group, this)
       for (let i = 0; i < group.members.length; i += 1) group.members[i].layers.mask = 0
       drawn.castShadow = !group.members[0].userData.noSunShadow
@@ -238,13 +253,16 @@ export class FishBatches extends THREE.Group {
   }
 
   dispose() {
-    for (const group of groups) dropBatch(group)
+    for (const group of groups) {
+      dropBatch(group)
+      if (group.members.length === 0) forgetGroup(group)
+    }
   }
 }
 
 export function fishBatchStats() {
   let batches = 0
   let batched = 0
-  for (const group of groups) if (group.drawn) { batches += 1; batched += group.members.length }
+  for (const group of groups) if (group.drawn && group.members.length > 0) { batches += 1; batched += group.members.length }
   return { batches, batched }
 }

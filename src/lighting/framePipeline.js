@@ -3,7 +3,7 @@ import {
   Fn, cameraPosition, luminance, min, mix, mrt, output, pass, positionWorld, smoothstep, uniform, uv, vec3, vec4,
 } from 'three/tsl'
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js'
-import { waterTransmittance } from '../utils/heightFog.js'
+import { surfaceShare, waterTransmittance } from '../utils/heightFog.js'
 import { AmbientSplitLighting, ambientLight } from './ambientSplit.js'
 import { finish } from './finish.js'
 import { occlusion } from './occlusion.js'
@@ -25,8 +25,9 @@ export function createFramePipeline(renderer, scene, camera, { samples, split })
   const scenePass = pass(scene, camera, { samples, type: HalfFloatType })
   if (split) {
     scenePass.lighting = new AmbientSplitLighting()
-    const throughWater = waterTransmittance(positionWorld.distance(cameraPosition))
-    const outputs = mrt({ output, ambient: vec4(ambientLight.mul(throughWater), output.a) })
+    // Dimmed just as the colour is (scene.fogNode), or shade would take more than the soft light left.
+    const share = surfaceShare(waterTransmittance(positionWorld.distance(cameraPosition)))
+    const outputs = mrt({ output, ambient: vec4(ambientLight.mul(share), output.a) })
     // See-through things cover the soft light behind them as they cover its colour.
     outputs.setBlendMode('ambient', new BlendMode(MaterialBlending))
     scenePass.setMRT(outputs)

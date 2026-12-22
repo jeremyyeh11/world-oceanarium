@@ -170,8 +170,8 @@ Decoration, not thrust: the wave and the pectorals still swim the fish.
   the seam as the Mirror does), or apply the Mirror before adding the keys.
 - **Runtime:** the key is a glTF morph target. `collectSpineMorphs()` (Fish.jsx) finds it on
   each fish's own mesh (its own influences) and starts it folded; the Atlas keeps it folded.
-  The wave and turn bend run after three.js's morph chunks (`morphtarget_vertex`,
-  `morphnormal_vertex`), so the folded spines bend with the body.
+  three.js applies the morph before the material's position node, where the wave and turn
+  bend run (`fishMotionNodes.js`), so the folded spines bend with the body.
 - **Driver** (Fish.jsx, after the startle whip): the key's weight is 1 (folded) on the move and
   in a shelter; 0.5 while hovering, settling or pecking at a rock (`SPINE_RAISE_AT_ROCK`); 0 for
   `SPINE_ALERT_SECONDS` (4 s) after a startle, a butterflyfish's threat display. Opens fast

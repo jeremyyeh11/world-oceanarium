@@ -8,30 +8,40 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
-## v0.52.0 — Lighting redesign
+## v0.53.0 — Lighting redesign on a new renderer
 
-Status: in development (`v0.52.0-dev_1`), branch `feat/lighting-redesign`. Awaiting Jeremy's review.
-Contract, settings and measurements: `docs/lighting.md`.
+Status: in development (`v0.53.0-dev_1`, 2026-12-22), branch `feat/webgpu-renderer`. Awaiting Jeremy's
+review. Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign on the old renderer,
+which was never released; this bucket covers both. Contract, settings and measurements:
+`docs/lighting.md`. No physical phone has been measured.
 
 ### Lighting and water
 
-- All three reserves gain a shadow-casting sun, ambient occlusion and a new underwater surface with
-  a sky window, a mirrored rim and moving ripples.
-- Removed the two full-screen CSS tints that darkened the lower part of every reserve.
+- All three reserves gain a sun with soft shadows, ambient occlusion and a new underwater surface with
+  a sky window, a mirrored rim and moving ripples. On desktop the surface mirrors the reef and the
+  larger animals.
 - Water is one medium in every reserve: red light goes first, it darkens toward the sea bed and with
-  distance, and far rocks melt into it. The painted fish light pools are gone; caustics come from the sun.
-- The surface mirrors the reef and larger animals on desktop. The fake sun beams are gone from The Reefs
-  and The Shallows.
-- Phones and tablets use a smaller shadow map and lighter contact shade, and every device steps the
-  quality down by itself when frames run long.
+  distance, and far rocks melt into it.
+- Caustics are part of the sun's light in The Reefs and The Shallows, so they fall on sand, rock, coral
+  and animals alike and stop in shadow. The painted fish light pools and shade are gone.
+- Wet backs and silvery scales reflect the painted sky and water. Models stay faceted.
+- The fake sun beams are gone from The Reefs and The Shallows, and so are the two full-screen CSS tints
+  that darkened the lower part of every reserve.
 
 ### Rendering
 
-- Every 3D view runs on three's `WebGPURenderer`, with its WebGL 2 backend where WebGPU is missing. Fish,
-  corals, seagrass, water, bubbles and effects are rewritten as TSL, one version for both.
-- Fish of a species share materials, and larger groups are drawn in one go. Shaders are built in the
-  background while the loading screen shows.
-- The landing screen no longer waits for the 3D code.
+- three is r188. Every 3D view runs on its `WebGPURenderer`, with its WebGL 2 backend where WebGPU is
+  missing. Fish, corals, seagrass, water, bubbles and effects are rewritten as TSL, one version for
+  both. `?renderer=webgl` forces the fallback.
+- Fish of a species share materials, and four or more alike are drawn in one go. Shaders are built in
+  the background while the loading screen shows.
+- Phones and tablets use a smaller shadow map and lighter contact shade, with no glow or mirrored reef.
+- Every device steps the quality down by itself when frames run long: contact shade and glow first,
+  then the mirrored reef, shadow redraws and picture size. It steps back up when frames come easily.
+  `?quality=high` or `?quality=lite` holds the first step.
+- The landing screen no longer waits for the 3D code. If that code fails to download, a notice offers
+  to reload instead of leaving an empty page.
+- A lost graphics device rebuilds the canvas; a second loss soon after moves the visit to WebGL 2.
 
 ### Fixes
 

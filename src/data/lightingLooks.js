@@ -21,7 +21,6 @@ export const LIGHTING_LOOKS = {
     sunIntensity: 5,
     exposure: 1.04,
     env: { sky: '#d9f0ff', skyLight: 1.5, floor: '#0a2f70', intensity: 1 },
-    fog: '#0f4388',
     density: 0.023,
     heightFog: { low: '#030f34', mid: '#0b3f8c', high: '#46a2ea', yLow: -34, yHigh: 12, reach: 38, clear: 14, loss: [1.7, 1, 0.75], seabedLight: 0.7, sunLow: '#5c86b8', glow: 0.25 },
     water: { sky: '#d9f1ff', sun: '#ffffff' },

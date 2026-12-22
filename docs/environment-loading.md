@@ -86,6 +86,7 @@ Rollback is the feature commit(s): restore the former source hooks/module preloa
 
 ## UI on top
 
+- **Missing code.** The reserves and the Atlas are code files of their own. When one does not download, `LoadErrorBoundary.jsx` shows a notice with Reload (and Close for the Atlas) instead of an empty page.
 - **Landing.** The gate is opaque and is only the Dive in button (live immediately, nothing to wait for). Dive in replaces the card with the descent at once (its scenery is the general montage in `src/data/descentScenery.js`); the diver starts at 0 m; the descent (`DiveDescent.jsx`) tracks the first reserve below (`utils/environmentProgress.js`: files 85%, build the rest) and the gate clears onto the selector once it is `ready` (at least 1.6 s; after 15 s it opens regardless).
 - **Atlas.** Nothing of the Atlas loads until it opens (`v0.50.2`; a background warm-up used to download about 39 MB behind the landing screen, on phone data too). Its tiles then load as they scroll into view, and a species' model when it is picked. The viewport has no placeholder: it is empty until the model is parsed.
 - **Caching.** Ask for files in `public/models`, `atlas` and `reserves` through `assetUrl()` (`src/utils/assetUrl.js`). A build adds the file's content hash (`?v=`), which `vercel.json` lets browsers keep for a year; a plain path is checked with the server on every visit.

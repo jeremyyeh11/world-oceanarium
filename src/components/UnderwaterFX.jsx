@@ -156,7 +156,8 @@ function LightShafts({ shown }) {
   useFrame((_, delta) => {
     // Around the loading screen the clock can jump, even backward, which must not reach the light.
     const step = THREE.MathUtils.clamp(delta, 0, 0.1)
-    strength.value = THREE.MathUtils.damp(strength.value, shown ? SHAFT_STRENGTH : 0, 1.6, step)
+    // They fade in, but a reserve without them must not open on the last one's.
+    strength.value = shown ? THREE.MathUtils.damp(strength.value, SHAFT_STRENGTH, 1.6, step) : 0
     if (mesh.current) mesh.current.visible = strength.value > 0.002
   })
   return <mesh ref={mesh} geometry={geometry} material={material} raycast={() => null} frustumCulled={false} renderOrder={1} />

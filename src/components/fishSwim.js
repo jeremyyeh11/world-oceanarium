@@ -2088,8 +2088,8 @@ export function setFishReefHold(creatureId, holding, reef = null) {
 /**
  * The caudal-vertex wave's sideways offset at `tail01` (0 at the nose, 1 at the tail) and its
  * rate of change along the body per unit of `tail01`, both in the model's source units, for
- * parts moved on the CPU (independent fins, clamped riders). Mirrors proceduralFishCurve in the
- * Fish.jsx shader; keep the two in step.
+ * parts moved on the CPU (independent fins, clamped riders). Mirrors swimCurve in
+ * caudalMotion (utils/fishMotionNodes.js); keep the two in step.
  */
 export function caudalLateralCurve(out, tail01, config, phase, speed01, turn, burst) {
   const flexStart = config.flexStart ?? 0.18
@@ -2111,8 +2111,8 @@ export function caudalLateralCurve(out, tail01, config, phase, speed01, turn, bu
 /**
  * The disc-wave body's heave at chord position `chord` (the G mask, 0 at the leading edge): how
  * far the body under the wings drops (positive up), in the model's source units, for parts
- * moved on the CPU (clamped riders). Mirrors discBeat, discStroke and the heave line of
- * proceduralDiscMotion in the Fish.jsx shader; keep them in step.
+ * moved on the CPU (clamped riders). Mirrors strokeBeat, and discStroke and the
+ * heave line of discMotion (utils/fishMotionNodes.js); keep them in step.
  */
 export function discBodyHeave(chord, config, phase, speed01, burst) {
   const down = THREE.MathUtils.clamp(config.downFraction ?? 0.42, 0.05, 0.95)

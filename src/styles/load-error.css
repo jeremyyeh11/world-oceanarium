@@ -1,0 +1,44 @@
+/* A part of the app that could not be downloaded (LoadErrorBoundary.jsx). Over the landing gate
+   (2100) and the loader, either of which would otherwise wait for it for ever; under the tube
+   film (2200). */
+.load-error {
+  position: fixed;
+  inset: 0;
+  z-index: 2150;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(2, 6, 13, 0.72);
+  pointer-events: auto;
+}
+
+.load-error-card {
+  box-sizing: border-box;
+  width: min(24rem, 100%);
+  padding: 1.5rem 1.35rem 1.35rem;
+  color: var(--crt-foam);
+  text-align: center;
+}
+
+.load-error-title {
+  margin: 0;
+  font: 500 1.2rem/1.3 var(--crt-font);
+}
+
+.load-error-copy {
+  margin: 0.7rem 0 1.2rem;
+  color: var(--crt-drift);
+  font: calc(var(--crt-read-scale) * 0.9rem)/1.45 var(--crt-font-read);
+}
+
+.load-error-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.load-error-actions .crt-button {
+  min-height: 2.75rem;
+  padding: 0.55rem 1.3rem;
+  font-size: 0.9rem;
+}

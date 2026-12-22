@@ -25,12 +25,13 @@ import { makeRockMaterial } from './sceneryMaterials'
 
 const scratchA = new THREE.Vector3()
 
-function useLodDebugMaterials(materials, enabled) {
+// `level`: for a kit with one level of detail, whose geometry carries no level tags.
+function useLodDebugMaterials(materials, enabled, level = null) {
   useLayoutEffect(() => {
     if (!enabled) return undefined
-    const undo = materials.map(material => installLodDebug(material))
+    const undo = materials.map(material => installLodDebug(material, level))
     return () => undo.forEach(restore => restore())
-  }, [materials, enabled])
+  }, [materials, enabled, level])
 }
 
 const PREPARATION_SLICE_MS = 6
@@ -651,7 +652,7 @@ function useStaticKit(kit, debugLodView, prefix, sway = null) {
     return { models, materials }
   }, [gltf, prefix, sway])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
-  useLodDebugMaterials(materials, debugLodView)
+  useLodDebugMaterials(materials, debugLodView, 4)
   return { models, materials }
 }
 

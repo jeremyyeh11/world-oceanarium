@@ -30,7 +30,7 @@ Shared legend: pink LOD0/high; green LOD1/low; blue LOD2/far; purple LOD3/min; d
 - Rocks: mark the actual chosen hi/lo/rubble source (0/1/2, including lo fallback). Table corals mark hi/lo/far (0/1/2). Tags survive merging within one chunk without splitting it or adding draw calls.
 - Staghorn: tag actual hi/lo/far/min geometry, including the near level's temporary lo geometry before a sliced high-detail build and its lo fallback after retirement. Colour does not pretend that the LOD container's index is its current source mesh.
 - A one-byte-per-vertex diagnostic tier attribute is kept on derived landscape geometry. Normal shaders ignore it, but Three still uploads all geometry attributes, so budget that extra byte per derived vertex even with colours off. No source GLBs are edited.
-- Tint replaces the node material's `outputNode` (final RGB only) and preserves alpha, rig, morphs, depth, placements and LOD distances. Restore it exactly on switch-off/Exit/unmount; no texture disposal/material cloning. Water, procedural sand and effects are not GLBs and are not tinted. Scope is the reserve, not a separate Atlas view.
+- Tint replaces the node material's `outputNode` (final RGB only), reports no soft light so that contact shade at high quality leaves the tint alone, and preserves alpha, rig, morphs, depth, placements and LOD distances. Restore it exactly on switch-off/Exit/unmount; no texture disposal/material cloning. Water, procedural sand and effects are not GLBs and are not tinted. Scope is the reserve, not a separate Atlas view.
 
 ## Honest measurements
 

@@ -1,15 +1,16 @@
 # Reserve lighting
 
-How a reserve is drawn (from `v0.52.0`). Every 3D view uses three's `WebGPURenderer`: WebGPU where
+How a reserve is drawn (from `v0.53.0`). Every 3D view uses three's `WebGPURenderer`: WebGPU where
 the browser has it, its WebGL 2 backend everywhere else. Both run the same shaders, written once as
 TSL nodes. Never add GLSL, `onBeforeCompile`, `ShaderMaterial`, `wgslFn` or `glslFn`: they work on
 one backend at most.
 
 ## Changing a reserve
 
-Edit its entry in `src/data/lightingLooks.js`, which explains each setting. It is merged over the
-tank's `lighting` in `src/data/species.js`. Caustics, sand colour and rock shade are part of the
-landscape (`src/data/landscapes.js`). A reserve with no entry is lit by plain lamps, without shadows.
+Edit its entry in `src/data/lightingLooks.js`, which explains each setting. A reserve with no entry
+borrows The Open Sea's look. Only the Atlas, which passes no look, is lit by plain lamps without
+shadows. Caustics, sand colour and rock shade are part of the landscape (`src/data/landscapes.js`).
+A tank's `lighting` in `src/data/species.js` keeps only its card's colours and `godRays`.
 
 Water colours are given as wanted on the screen: `heightFog.js` works back through the tone mapping.
 
@@ -58,14 +59,27 @@ change between reserves should be uniforms, or each change builds shaders again.
 | Contact shade | half size, 36 reads, separate soft light | quarter size, 12 reads |
 | Glow, mirrored reef | yes | no |
 
-Within each, a governor (`src/lighting/quality.js`) moves down a step while frames run longer than
-19 ms: less shade, then none, then a smaller picture. It never moves back up during a visit, unless
-the lowest step did not help.
+Each has four steps, 0 to 3 (`QUALITY` in `src/lighting/quality.js`). The table is step 0, and a
+governor picks between them:
+
+- Step 1 has less contact shade and no glow (`high`), or no contact shade (`lite`).
+- Step 2 has no contact shade and no mirrored reef, redraws the shadow map every 4th frame and draws
+  the scene at 0.8 of its size.
+- Step 3 redraws it every 6th frame and draws at 0.65. Shadows then lag a little behind the animals.
+
+It moves down after two 2-second windows in a row averaging over 19 ms a frame, without each window's
+longest tenth, so a few held-up frames as files load do not count. Nor do sudden gaps over 250 ms, or
+frames drawn behind the loading screen. It tries one step back up after half a minute of quick
+frames, and stops trying once a climb does not last. If the lowest step did not make frames at least
+10% shorter, the graphics card was not the cause and step 0 returns for good.
+
+The mirrored reef is redrawn every 2nd frame, on the frames the shadow map is not (`redraws`).
+Keep the scene itself the same in every step, or each change builds all its shaders again.
 
 ## Checking
 
 - `?renderer=webgl` forces the WebGL 2 backend.
-- `?quality=high` or `?quality=lite` picks a column above and holds its first step.
+- `?quality=high` or `?quality=lite` picks a column above and holds its step 0.
 - `canvas.dataset.quality` shows the step in use.
 
 ## Cost

@@ -3,6 +3,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Obje
 import { FishBatches, fishBatchStats } from '../src/components/fishBatches.js'
 import { createFishMaterialPass } from '../src/components/fishMaterialPass.js'
 import { dressFish, fishMaterialStats, retainFishMaterials } from '../src/components/fishMaterials.js'
+import { SUN_DIRECTION } from '../src/utils/sun.js'
 
 // Reference is the pre-cache Fish.jsx traversal, including repeated writes and proxy exclusion.
 function referencePass(root, opacity) {
@@ -185,14 +186,46 @@ school[4].root.position.x = 500
 school[4].root.updateMatrixWorld(true)
 drawFrame()
 assert.equal(bodies.geometry.instanceCount, 4, 'a fish far out of view is left out')
+// The sun's shadow map is drawn from the same instances. Up the sunbeam from what the camera looks
+// at, a fish is out of the picture but its shadow is not; as far the other way, neither shows.
+const fins = schools.children.find(mesh => !mesh.castShadow)
+school[4].root.position.copy(SUN_DIRECTION).multiplyScalar(30)
+school[4].root.updateMatrixWorld(true)
+drawFrame()
+assert.equal(bodies.geometry.instanceCount, 5, 'a fish whose shadow falls into the picture is kept')
+assert.equal(fins.geometry.instanceCount, 4, 'its fins, which throw none, are not')
+school[4].root.position.set(0, -40, 0)
+school[4].root.updateMatrixWorld(true)
+drawFrame()
+assert.equal(bodies.geometry.instanceCount, 4, 'a fish whose shadow falls away from the picture is left out')
 first.pass.update(first.root, 0.4)
 assert.equal(first.body.layers.mask, 1, 'a fading fish draws itself')
 drawFrame()
 assert.equal(bodies.geometry.instanceCount, 3)
 second.pass.update(second.root, 0.4)
 drawFrame()
-assert.equal(schools.children.length, 0, 'too few left to be worth a batch')
-assert.equal(school[3].body.layers.mask, 1)
+assert.ok(schools.children.includes(bodies), 'a batch that is up stays, with its shaders, however few are left')
+assert.equal(bodies.geometry.instanceCount, 2)
+assert.equal(school[3].body.layers.mask, 0)
+first.pass.update(first.root, 1)
+second.pass.update(second.root, 1)
+drawFrame()
+assert.ok(schools.children.includes(bodies), 'and takes the others back')
+assert.equal(bodies.geometry.instanceCount, 4)
+for (const fish of school) fish.pass.update(fish.root, 0.4)
+drawFrame()
+assert.ok(schools.children.includes(bodies) && !bodies.visible, 'an empty one is only hidden')
+let dropped = 0
+bodies.geometry.addEventListener('dispose', () => { dropped += 1 })
+for (const fish of school.slice(0, 3)) fish.pass.update(fish.root, 1)
+drawFrame()
+assert.ok(schools.children.includes(bodies) && bodies.visible, 'for the next of its fish')
+assert.equal(bodies.geometry.instanceCount, 3)
+schools.dispose()
+assert.equal(dropped, 1, 'it goes with its tank')
+drawFrame()
+assert.equal(schools.children.length, 0, 'and too few are not worth starting one')
+assert.equal(first.body.layers.mask, 1)
 
 // Leaving: the model's material comes back, and nothing outlives the tank.
 let disposed = 0

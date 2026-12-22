@@ -6,26 +6,28 @@ import { LITE_GPU } from '../utils/lightingMode.js'
 //
 // All the steps of a list draw the scene in the same way (`samples`, `split`), because changing
 // that would rebuild every shader in the reserve. What they drop is the work after the scene, then
-// resolution.
+// the scene's other drawings and resolution.
 //
 //   samples      multisampling. It is what keeps the coral fans and small fish clean: nothing is
 //                carried over between frames, so nothing can trail
 //   split        keep the soft light in a second buffer, so shade never dims direct sun
 //   occlusion    size against the screen, and `slices` x `steps` x 2 depth reads a pixel
 //   bloom        glow round the sun's glitter
+//   mirror       the reef and larger animals mirrored in the water's surface: the scene drawn again
+//   shadowEvery  frames for each redraw of the sun's shadow map, most of which is still scenery
 //   resolution   the scene's size against the canvas
 export const QUALITY = {
   high: [
-    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 3, steps: 6 }, bloom: true, resolution: 1 },
-    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 2, steps: 4 }, bloom: false, resolution: 1 },
-    { samples: 4, split: true, occlusion: null, bloom: false, resolution: 0.8 },
-    { samples: 4, split: true, occlusion: null, bloom: false, resolution: 0.65 },
+    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 3, steps: 6 }, bloom: true, mirror: true, shadowEvery: 2, resolution: 1 },
+    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 2, steps: 4 }, bloom: false, mirror: true, shadowEvery: 2, resolution: 1 },
+    { samples: 4, split: true, occlusion: null, bloom: false, mirror: false, shadowEvery: 4, resolution: 0.8 },
+    { samples: 4, split: true, occlusion: null, bloom: false, mirror: false, shadowEvery: 6, resolution: 0.65 },
   ],
   lite: [
-    { samples: 4, split: false, occlusion: { scale: 0.25, slices: 2, steps: 3 }, bloom: false, resolution: 1 },
-    { samples: 4, split: false, occlusion: null, bloom: false, resolution: 1 },
-    { samples: 4, split: false, occlusion: null, bloom: false, resolution: 0.8 },
-    { samples: 4, split: false, occlusion: null, bloom: false, resolution: 0.65 },
+    { samples: 4, split: false, occlusion: { scale: 0.25, slices: 2, steps: 3 }, bloom: false, mirror: false, shadowEvery: 3, resolution: 1 },
+    { samples: 4, split: false, occlusion: null, bloom: false, mirror: false, shadowEvery: 3, resolution: 1 },
+    { samples: 4, split: false, occlusion: null, bloom: false, mirror: false, shadowEvery: 4, resolution: 0.8 },
+    { samples: 4, split: false, occlusion: null, bloom: false, mirror: false, shadowEvery: 6, resolution: 0.65 },
   ],
 }
 
@@ -37,50 +39,94 @@ export function chooseQuality(search = '', lite = LITE_GPU) {
   return { tier, forced, steps: QUALITY[tier] }
 }
 
-// Slower than this on average (ms) and the visit moves down a step: 60 Hz with one frame in seven missed.
+// What the step in use allows the scene's other drawings, for whoever makes them (ShadowSun in
+// SceneLighting.jsx, utils/waterMirror.js). LightingPipeline.jsx sets it and counts the frames: one
+// count for both, so that the two take turns.
+export const redraws = { frame: 0, mirror: true, shadowEvery: 2 }
+
+// Slower than this (ms) and the visit moves down a step: 60 Hz with more than one frame in five missed.
 const SLOW = 19
-// A gap this long is a hidden tab or a load, not a slow frame.
-const PAUSE = 250
-// Frames are ignored for this long (ms) after a start, a pause or a change, then averaged for WINDOW.
+// A gap this long (ms), and this many times the usual one, is a hidden tab or a load, not a slow frame.
+const STALL = 250
+const SUDDEN = 4
+// Frames are ignored for this long (ms) after a start or a change, and for up to as long after a
+// stall, then averaged for WINDOW.
 const SETTLE = 3000
 const WINDOW = 2000
+// The longest frames of a window (this share of them) are left out of its average. Decoding a file
+// holds up a few frames; a graphics card that is too slow is slow in nearly all of them.
+const HITCHES = 0.1
 // Slow windows in a row before anything changes.
 const PATIENCE = 2
 // The lowest step has to have cut the frame time at least this much, or the wait was never the
 // graphics card's (a busy processor, a phone saving power at 30 Hz) and the picture gets it all back.
 const WORTH = 0.9
+// Windows in a row this quick (ms) before a step back up is tried: half a minute.
+const EASY = 17.5
+const EASY_WINDOWS = 15
 
 // Watches the frames go by. `frame(now)` once a frame, in ms; it returns the step to draw with.
-// It never climbs back by itself: a phone that slowed down as it warmed up would only do it again.
+// Seconds of load as a reserve opens can look like a slow graphics card, so once frames come easily
+// it climbs back a step at a time. The first climb that does not last is the last one tried: a phone
+// that slowed down as it warmed up would only do it again.
 export function createGovernor(steps) {
   let step = 0
   let last = null
+  // About the median gap: each frame moves it a tenth toward its own, however long that was.
+  let usual = null
   let quietUntil = 0
-  let from = 0
-  let frames = 0
+  let total = 0
   let slow = 0
+  let easy = 0
+  let climbed = false
+  let mayClimb = true
   let before = 0
   let done = steps < 2
+  const gaps = []
 
-  const restart = now => { quietUntil = now + SETTLE; frames = 0 }
+  const clear = () => { gaps.length = 0; total = 0 }
+  const restart = now => { quietUntil = now + SETTLE; slow = 0; easy = 0; clear() }
+
+  // The window's average without its hitches.
+  function average() {
+    gaps.sort((a, b) => a - b)
+    const kept = gaps.length - Math.max(1, Math.round(gaps.length * HITCHES))
+    let sum = 0
+    for (let i = 0; i < kept; i += 1) sum += gaps[i]
+    return sum / kept
+  }
 
   return {
     frame(now) {
       if (done) return step
-      const gap = last === null ? Infinity : now - last
+      if (last === null) { last = now; return step }
+      const gap = now - last
       last = now
-      if (gap > PAUSE) { restart(now); slow = 0; return step }
+      if (usual === null) { usual = Math.max(gap, 1); restart(now); return step }
+      const stalled = gap > STALL && gap > usual * SUDDEN
+      usual *= gap > usual ? 1.1 : 1 / 1.1
+      if (stalled) quietUntil = Math.max(quietUntil, now + Math.min(SETTLE, gap * 3))
       if (now < quietUntil) return step
-      if (frames === 0) from = now - gap
-      frames += 1
-      if (now - from < WINDOW) return step
+      gaps.push(gap)
+      total += gap
+      if (total < WINDOW || gaps.length < 3) return step
 
-      const mean = (now - from) / frames
-      frames = 0
-      if (mean <= SLOW) { slow = 0; return step }
+      const mean = average()
+      clear()
+      if (mean <= SLOW) {
+        slow = 0
+        easy = mean <= EASY ? easy + 1 : 0
+        if (step > 0 && mayClimb && easy >= EASY_WINDOWS) {
+          step -= 1
+          climbed = true
+          restart(now)
+        }
+        return step
+      }
+      easy = 0
       slow += 1
       if (slow < PATIENCE) return step
-      slow = 0
+      if (climbed) mayClimb = false
       if (step === 0) before = mean
       if (step < steps - 1) step += 1
       else {

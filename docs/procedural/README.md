@@ -85,7 +85,7 @@ floor. If the animal lands far below it, say so and resolve it before designing
 anything: pick a larger species in the same group, accept it as a near-camera-only
 detail animal, or conclude it does not earn a tank slot.
 
-The precedent is already in the code. `EncyclopediaPage.jsx:263` explains why the
+The precedent is already in the code. `AtlasScaleBar` in `EncyclopediaPage.jsx` explains why the
 in-scene diver was replaced with proportional bars: *"a 27cm fish next to a diver
 reads as a sliver, which is the honest answer."* An animal an order of magnitude
 below the sardinella is a sliver of a sliver, and no amount of shader work fixes it.
@@ -133,8 +133,8 @@ The simulation writes these every frame; every type reads from the same set:
 - `speedEase01` — actual forward travel vs intended cruise rate
 - `phase` — deterministic per-creature offset, so a school never syncs
 
-Written at `src/components/Fish.jsx:3535`, consumed in the `useFrame` at
-`src/components/Fish.jsx:2006`.
+Written at the end of the swim step in `src/components/Fish.jsx` (`curveDeformInputRef`)
+and consumed in the `useFrame` of its `FishModel`.
 
 ### The integrated clock rule
 
@@ -149,7 +149,7 @@ re-projects the whole history onto the new rate, so every speed or burst change
 snaps the pose. This is the single easiest way to break a procedural animal, and it
 looks like a physics bug rather than a timebase bug.
 
-Documented exception: `EncyclopediaPage.jsx:447` does use `elapsed * waveSpeed`. It
+Documented exception: the Atlas (`EncyclopediaPage.jsx`) does use `elapsed * waveSpeed`. It
 is safe there only because the Atlas pins `speed01` at a constant and never changes
 frequency. Do not copy the pattern into the tank path.
 
@@ -273,7 +273,7 @@ export mistakes at the cheapest possible moment.
   `geometry.boundingBox`. Any type whose deformation must be continuous across two
   separate objects needs shared bounds first — see [bell-pulse](bell-pulse.md).
 - **Tempo coherence.** `tempo: 'drift'` species cannot share a tank with `cruise` or
-  `sprint` species; a dev-only guard warns at `src/utils/speciesLookup.js:52`.
+  `sprint` species; a dev-only guard in `src/utils/speciesLookup.js` warns.
 
 ## Individual surface variation
 
@@ -285,8 +285,7 @@ multiply strength (ray 0.65 in dev_4); `noiseScale` is in inverse source units (
 
 The shader carries undeformed `position` to the fragment, so the three-octave noise follows
 the skin through motion. It modifies textured linear albedo before lighting. Values are
-chosen once from `id:surface-variation`, shared across a fish's material parts and reapplied
-on material creation; they never consume animation/movement RNG draws. Enabled/disabled
-variants have different program keys; individual values stay uniforms. The Atlas keeps
-the authored specimen without individual variation. Physical-phone fragment cost still
-needs review; no new textures, per-frame allocations or per-frame uniform writes.
+chosen once from `id:surface-variation` and kept on the fish's meshes (`userData.fishLook`),
+so the species still shares one material per part; they never consume animation/movement
+RNG draws. The Atlas keeps the authored specimen without individual variation.
+Physical-phone fragment cost still needs review; no new textures or per-frame allocations.

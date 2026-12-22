@@ -58,8 +58,9 @@ const clampFollowOrbit = ({ yaw, pitch }) => ({
 })
 
 // No reserve is worth waiting longer than this for; past it the scene is drawn as it stands and
-// whatever is still missing builds in the open.
-const PREPARE_LIMIT_MS = 20000
+// whatever is still missing builds in the open. Only seconds on screen count: building can stand
+// still in a hidden tab, and the visitor would come back to a freeze.
+const PREPARE_LIMIT_S = 20
 const SETTLE_TRIES = 20
 
 function sceneSize(scene) {
@@ -98,6 +99,7 @@ function WarmScene({ environmentId, ready, paused, onPrepared }) {
     let timer = null
     const nextFrame = () => new Promise(resolve => { frame = requestAnimationFrame(resolve) })
     const finish = () => {
+      window.clearInterval(timer)
       hold.release()
       drawn.current = true
       onPrepared()
@@ -126,7 +128,14 @@ function WarmScene({ environmentId, ready, paused, onPrepared }) {
         // It also leaves the clock's last reading in seconds; the clock itself counts milliseconds.
         clock.oldTime = performance.now()
       })
-      await Promise.race([compiled, new Promise(resolve => { timer = window.setTimeout(resolve, PREPARE_LIMIT_MS) })])
+      let left = PREPARE_LIMIT_S
+      const limit = new Promise(resolve => {
+        timer = window.setInterval(() => {
+          if (!document.hidden) left -= 1
+          if (left <= 0) resolve()
+        }, 1000)
+      })
+      await Promise.race([compiled, limit])
       if (!stopped) finish()
     }
     // Acknowledges a frame actually submitted, not merely a finished download or React render. A
@@ -146,7 +155,7 @@ function WarmScene({ environmentId, ready, paused, onPrepared }) {
     })
     return () => {
       stopped = true
-      window.clearTimeout(timer)
+      window.clearInterval(timer)
       if (frame !== null) cancelAnimationFrame(frame)
       if (!drawn.current) hold.cancel()
     }
@@ -554,11 +563,12 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
   }
 
   // Switching tanks drops any followed creature so the new tank opens at its resting camera
-  // (the previous creature's ref belongs to the unmounting tank anyway).
+  // (the previous creature's ref belongs to the unmounting tank anyway). So does losing the GPU:
+  // the fish drawn on the lost canvas are gone, whether a new one or the notice replaces it.
   useEffect(() => {
     releaseFocus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tank?.id])
+  }, [tank?.id, canvasKey, rendererFailed])
 
   // The diver starts from the current view, so drop any followed fish and centre the stage
   // (the phone's sideways pan would otherwise offset the whole free-cam frame).
@@ -850,7 +860,7 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
           {diagnosticsActive && <PerformanceDiagnostics onSample={setPerformanceStats} />}
           <StageWindow panRef={stagePanRef} maxAspect={tank?.camera?.maxStageAspect} />
           <SceneLighting biome={biome.id} paletteOverrides={lighting} caustics={landscape?.caustics ?? null} />
-          <LightingPipeline look={look} />
+          <LightingPipeline look={look} hidden={hidden} />
           <Camera
             biome={biome.id}
             landscape={landscape}

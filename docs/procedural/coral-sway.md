@@ -57,8 +57,9 @@ not a new creature animation type. `Seagrass.jsx` mounts it beside the sand.
 - A generated, seamlessly repeating 64 × 64 two-channel noise texture scrolls
   along current `[0.8, 0.6]`, at 0.035 tiles/s. `bend` 0.3 scales displacement by
   leaf height and height², keeping the root still; a small travelling ripple
-  separates the tips. The vertex shader converts the current back to each
-  instance's local basis, so differently rotated leaves share the same flow.
+  separates the tips. The vertex shader adds the current as it is, because the
+  leaf's instance matrix is already applied, so differently rotated leaves share
+  the same flow.
 - About 19,500 leaves in 37 spatial chunks (20 WU), sharing geometry, texture and
   material. Bounds include the maximum sway. CPU frame work is the shared clock
   only; mounted resources are disposed on unmount, without a new source cache.
@@ -199,7 +200,7 @@ surge like a coral, or wobble like jelly.
 - Flex by height, as the leather coral: `up` (the clam's own up, leant with the sand) and
   `flexFrom`, so the mantle deep in the gape stays still and its upper part, spilling over the
   lips, moves most. Only the material named `part` (the mantle) gets the shader and attributes;
-  the shell is the static kit material (rock shade and caustics).
+  the shell is the plain static kit material.
 - Config `GIANT_CLAM_MANTLE_SWAY` (landscapes.js): `period` 9, `bend` 0.06 (the swell at the top,
   a share of the clam's height: about 2.5 cm on a 1 m clam, 0.1 WU), `flutter` 0.15, `flexFrom`
   0.45, `swell: true`, `part: 'mantle'`. Each clam's phase comes from where it lies. No `orbit`.

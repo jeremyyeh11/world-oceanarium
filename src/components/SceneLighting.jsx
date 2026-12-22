@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Fn, float, floor, reference, renderGroup, texture, uniform, vec2 } from 'three/tsl'
+import { redraws } from '../lighting/quality'
 import { sunCaustics } from '../utils/caustics'
 import { sunThroughWater, waterBackgroundNode, waterFogNode, waterFor } from '../utils/heightFog'
 import { LITE_GPU } from '../utils/lightingMode'
@@ -15,10 +16,6 @@ const PALETTES = {
   ocean: {
     envTop: '#6cb4f5',
     envHorizon: '#0e55b0',
-    envDeep: '#010a24',
-    // Distance haze color for the sunlit zone: a rich saturated ocean blue so far
-    // creatures fade into blue-scattered light (aerial perspective), not gray.
-    fog: '#0a2d5e',
     hemiSky: '#6fb4ff',
     hemiGround: '#020a1c',
     key: '#8cc4ff',
@@ -32,7 +29,6 @@ const PALETTES = {
   'tropical-river': {
     envTop: '#d3ffd0',
     envHorizon: '#2d8a5c',
-    envDeep: '#04120a',
     fog: '#0a2818',
     hemiSky: '#d5ffc1',
     hemiGround: '#031207',
@@ -44,7 +40,6 @@ const PALETTES = {
   lake: {
     envTop: '#b8e6ff',
     envHorizon: '#2d6f72',
-    envDeep: '#051013',
     fog: '#071d21',
     hemiSky: '#c3edff',
     hemiGround: '#051013',
@@ -122,11 +117,9 @@ const softShadow = /*@__PURE__*/ Fn(({ depthTexture, shadowCoord, shadow }) => {
 
 // The sun with real shadows, stood off far enough that its shadow camera covers the reserve's
 // visible middle. The map belongs to the reserve and never follows the camera, so shadows hold
-// still.
+// still. It is redrawn as often as the quality step says (lighting/quality.js).
 const SUN_DISTANCE = 110
 const SHADOW_MAP_SIZE = LITE_GPU ? 1024 : 2048
-// Frames per redraw of the map: most of it is scenery, which never moves.
-const SHADOW_INTERVAL = LITE_GPU ? 3 : 2
 
 function ShadowSun({ color, intensity, shadow, caustics }) {
   const scene = useThree(state => state.scene)
@@ -167,10 +160,8 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
     }
   }, [scene, sun])
 
-  const frame = useRef(0)
   useFrame(() => {
-    if (frame.current % SHADOW_INTERVAL === 0) sun.shadow.needsUpdate = true
-    frame.current += 1
+    if (redraws.frame % redraws.shadowEvery === 0) sun.shadow.needsUpdate = true
   })
   return null
 }

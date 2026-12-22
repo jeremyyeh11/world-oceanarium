@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { BoxGeometry, Matrix4 } from 'three'
+import { BoxGeometry, Color, Matrix4 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { positionLocal, vec4 } from 'three/tsl'
+import { mrt, positionLocal, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createFrameMeter, createGpuTimer } from '../src/utils/frameProfiler.js'
 import { installLodDebug, tagLodGeometry, LOD_DEBUG_COLORS } from '../src/utils/lodDebug.js'
@@ -45,9 +45,23 @@ timer.begin(); timer.dispose(); assert.equal(results.length, 1, 'a frame being t
 await settle({ delta: 9 }); assert.equal(timer.poll(), null, 'a result after dispose is dropped')
 timer.begin(); assert.equal(results.length, 0); assert.equal(begun, 4)
 
+// The colour the debug view's shader picks for geometry of one level: its `level < step` choices,
+// followed by hand.
+function shownColour(debug, level) {
+  let node = debug.nodes[0]
+  while (node.condNode) {
+    const { op, aNode, bNode } = node.condNode
+    assert.deepEqual([op, aNode.getAttributeName()], ['<', 'debugLodLevel'])
+    node = level < bNode.value ? node.ifNode : node.elseNode
+  }
+  return node.value.toArray()
+}
+const legend = LOD_DEBUG_COLORS.map(hex => new Color(hex).toArray())
 for (const level of [null, 0, 1, 2, 3, 4]) {
   for (const authored of [null, vec4(1, 0, 0, 0.5)]) {
     const material = new MeshStandardNodeMaterial()
+    const outputs = authored && mrt({ ambient: authored })
+    material.mrtNode = outputs
     material.outputNode = authored
     material.positionNode = positionLocal
     const plainKey = material.customProgramCacheKey()
@@ -59,6 +73,10 @@ for (const level of [null, 0, 1, 2, 3, 4]) {
     const names = new Set()
     debug.traverse(node => { if (node.getAttributeName) names.add(node.getAttributeName()) })
     assert.equal(names.has('debugLodLevel'), level == null, 'a mixed chunk is coloured by its attribute, a whole mesh by its level')
+    for (const drawn of [0, 1, 2, 3, 4]) assert.deepEqual(shownColour(debug, drawn), legend[level ?? drawn], 'every level has its own colour of the legend')
+    const ambient = material.mrtNode.get('ambient').nodes
+    assert.deepEqual(ambient.slice(0, 3).map(node => node.value), [0, 0, 0], 'no soft light for contact shade to take off the tint')
+    assert.ok(!ambient[3].isConstNode, 'but it still covers what is behind it')
     if (authored) {
       let found = false
       debug.traverse(node => { found ||= node === authored })
@@ -66,6 +84,7 @@ for (const level of [null, 0, 1, 2, 3, 4]) {
     }
     restore(); restore()
     assert.equal(material.outputNode, authored)
+    assert.equal(material.mrtNode, outputs)
     assert.equal(material.customProgramCacheKey(), plainKey)
     assert.equal(material.userData.debugLodLevel, undefined)
     material.dispose()

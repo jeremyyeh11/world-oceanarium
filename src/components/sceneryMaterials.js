@@ -57,15 +57,16 @@ function tilePits(cells, seed) {
   }
 }
 
-// A relief tile from height(u, v) (any range) and extra(u, v, height) (0 to 1). `steep` is the
-// slope, in heights per tile, that fills the texture's range.
+// A relief tile from height(u, v, i) (any range) and extra(u, v, i) (0 to 1), `i` being the texel.
+// Every height is asked for before the first extra. `steep` is the slope, in heights per tile, that
+// fills the texture's range.
 function reliefTexture(name, height, extra, steep) {
   const heights = new Float32Array(TILE_SIZE * TILE_SIZE)
   let low = Infinity
   let high = -Infinity
   for (let y = 0, i = 0; y < TILE_SIZE; y++) {
     for (let x = 0; x < TILE_SIZE; x++, i++) {
-      const h = height(x / TILE_SIZE, y / TILE_SIZE)
+      const h = height(x / TILE_SIZE, y / TILE_SIZE, i)
       heights[i] = h
       low = Math.min(low, h)
       high = Math.max(high, h)
@@ -80,7 +81,7 @@ function reliefTexture(name, height, extra, steep) {
       data[i * 4] = pack(heights[row + ((x + 1) & wrap)] - heights[row + ((x - 1) & wrap)])
       data[i * 4 + 1] = pack(heights[((y + 1) & wrap) * TILE_SIZE + x] - heights[((y - 1) & wrap) * TILE_SIZE + x])
       data[i * 4 + 2] = Math.round((255 * (heights[i] - low)) / (high - low))
-      data[i * 4 + 3] = Math.round(255 * Math.min(Math.max(extra(x / TILE_SIZE, y / TILE_SIZE), 0), 1))
+      data[i * 4 + 3] = Math.round(255 * Math.min(Math.max(extra(x / TILE_SIZE, y / TILE_SIZE, i), 0), 1))
     }
   }
   const relief = new THREE.DataTexture(data, TILE_SIZE, TILE_SIZE, THREE.RGBAFormat)
@@ -104,13 +105,16 @@ function rockReliefTexture() {
   const octaves = [[5, 1], [11, 0.55], [23, 0.32], [47, 0.18]].map(([cells, share], i) => [tileNoise(cells, 611 + i), share])
   const pits = tilePits(13, 733)
   const pores = tilePits(37, 739)
-  const eaten = (u, v) => pits(u, v) * 0.9 + pores(u, v) * 0.35
+  // The pits are the slow part and both passes want them, so the first keeps them for the second.
+  const eaten = new Float32Array(TILE_SIZE * TILE_SIZE)
   // The lumps' ridges are creased, the way broken rock is.
-  rockRelief = reliefTexture('rock-relief', (u, v) => {
+  rockRelief = reliefTexture('rock-relief', (u, v, i) => {
+    const depth = pits(u, v) * 0.9 + pores(u, v) * 0.35
+    eaten[i] = depth
     let lumps = 0
     for (const [noise, share] of octaves) lumps += (0.5 - Math.abs(noise(u, v))) * share
-    return lumps - eaten(u, v) * 0.75
-  }, eaten, 48)
+    return lumps - depth * 0.75
+  }, (u, v, i) => eaten[i], 48)
   return rockRelief
 }
 

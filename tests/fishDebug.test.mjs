@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import * as THREE from 'three'
+import { normalView, output, positionLocal, positionViewDirection, setCurrentStack, stack } from 'three/tsl'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
 const key = '__fishDebugTest'
@@ -68,7 +69,11 @@ for (const lodLevel of [null, 0, null, 4, null]) {
 }
 // The separate explicit debug outline.
 const outlined = runtime.dressFish(modelRoot, model, { rim: { color: '#57c7e8', intensity: 1.65, power: 3.1 } })
-assert.ok(mesh.material.outputNode, 'the selection rim is drawn over the lit colour')
+const nodesOf = root => { const nodes = []; root.traverse(node => nodes.push(node)); return nodes }
+const constantsOf = nodes => nodes.filter(node => node.isConstNode).map(node => node.value?.toArray?.() ?? node.value)
+const rimNodes = nodesOf(mesh.material.outputNode)
+assert.deepEqual(constantsOf(rimNodes), [new THREE.Color('#57c7e8').toArray(), 1, 3.1, 1.65], 'the rim has the colour, falloff and strength asked for')
+assert.ok([output, normalView, positionViewDirection].every(node => rimNodes.includes(node)), 'and is drawn over the lit colour, where the skin turns away')
 outlined.release()
 // The instanced sardines share the skin, keep their wiggle and carry no glow at an LOD swap.
 const instanced = runtime.addSardineWiggleMaterial(original, { amplitude: 0.024, frequency: 5.6, speed: 3.4 })
@@ -77,6 +82,18 @@ assert.equal(instanced.outputNode, null)
 assert.equal(instanced.userData.wiggle.speed, 3.4)
 const calmer = runtime.addSardineWiggleMaterial(original, { amplitude: 0.012, frequency: 4.2, speed: 2.8 })
 assert.notEqual(instanced.customProgramCacheKey(), calmer.customProgramCacheKey(), 'each level keeps its own wiggle')
+// The wiggle is written while the shader is being built, so stand in for the builder and read it.
+const written = stack()
+setCurrentStack(written)
+instanced.setupPosition({ object: {}, geometry: { morphAttributes: {} } })
+setCurrentStack(null)
+const wiggle = nodesOf(written).find(node => node.type === 'AssignNode' && nodesOf(node.targetNode).includes(positionLocal))
+assert.equal(wiggle?.targetNode.components, 'x', 'the body bends sideways')
+const wiggleNodes = nodesOf(wiggle.sourceNode)
+assert.ok(wiggleNodes.includes(instanced.userData.wiggle.time), 'the wiggle runs on its clock')
+assert.ok([0.024, 5.6, 3.4].every(value => constantsOf(wiggleNodes).includes(value)), 'at its own size and pace')
+const perFish = wiggleNodes.filter(node => node.getAttributeName).map(node => node.getAttributeName())
+assert.ok(perFish.includes('instancePhase') && perFish.includes('instanceWhip'), 'each fish on its own beat, with its own startle')
 instanced.dispose(); calmer.dispose()
 // The Atlas prepares its specimen in a useMemo, which React's strict mode runs twice and keeps the
 // first answer of: that one must still be what moves the specimen.

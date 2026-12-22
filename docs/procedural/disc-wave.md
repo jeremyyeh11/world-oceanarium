@@ -7,8 +7,8 @@ thrust ripples down its edge from front to back.
 
 Read [README.md](README.md) first for the rules shared by every type.
 
-> The mobuliform sub-mode below runs in `src/components/Fish.jsx` (`applyFishLightMask`,
-> `discWingLift`), first on a generated stand-in (`scripts/build-devil-ray-placeholder.mjs`,
+> The mobuliform sub-mode below runs in `src/utils/fishMotionNodes.js` (`discMotion`, its
+> `wingLift` and `strokeBeat`), first on a generated stand-in (`scripts/build-devil-ray-placeholder.mjs`,
 > 2026-10-23), then on Jeremy's Munk's devil ray (`v0.36.0-dev_2`, 2026-10-24), its masks
 > computed by `scripts/paint-disc-wave-masks.py`. The rajiform sections further down are
 > still a starting convention.

@@ -3,6 +3,7 @@ import SearchControl from './components/SearchControl'
 import LandingGate from './components/LandingGate'
 import EnvironmentSelector from './components/EnvironmentSelector'
 import EnvironmentLoader from './components/EnvironmentLoader'
+import LoadErrorBoundary from './components/LoadErrorBoundary'
 import SourcesModal from './components/SourcesModal'
 import ChangelogModal from './components/ChangelogModal'
 import { BIOMES, TANKS } from './data/species'
@@ -538,7 +539,7 @@ export default function App() {
   let page = null
 
   if (mountedTank && mountedBiome) {
-    page = <Suspense fallback={null}><TankView biome={mountedBiome} tank={mountedTank} hidden={mountedHidden} paused={mountedPaused} creatures={creatureData.creatures} creatureDataLoading={creatureData.loading} creatureDataSource={creatureData.source} creatureDataError={creatureData.error} tankVisitSeed={tankVisitSeed} screenshotMode={screenshotMode} diverMode={diverMode} onExitDiverMode={exitDiverMode} onOpenEncyclopedia={openEncyclopedia} /></Suspense>
+    page = <LoadErrorBoundary title="The reserves could not open"><Suspense fallback={null}><TankView biome={mountedBiome} tank={mountedTank} hidden={mountedHidden} paused={mountedPaused} creatures={creatureData.creatures} creatureDataLoading={creatureData.loading} creatureDataSource={creatureData.source} creatureDataError={creatureData.error} tankVisitSeed={tankVisitSeed} screenshotMode={screenshotMode} diverMode={diverMode} onExitDiverMode={exitDiverMode} onOpenEncyclopedia={openEncyclopedia} /></Suspense></LoadErrorBoundary>
   }
 
   return (
@@ -733,13 +734,15 @@ export default function App() {
       {!screenshotMode && sourcesOpen && <SourcesModal onClose={() => setSourcesOpen(false)} />}
       {!screenshotMode && changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
       {!screenshotMode && encyclopediaOpen && (
-        <Suspense fallback={null}>
-          <EncyclopediaPage
-            initialSpeciesId={encyclopediaSpeciesId}
-            mobileListFirst={mobileAtlasListFirst}
-            onClose={() => setEncyclopediaOpen(false)}
-          />
-        </Suspense>
+        <LoadErrorBoundary title="The Atlas could not open" onClose={() => setEncyclopediaOpen(false)}>
+          <Suspense fallback={null}>
+            <EncyclopediaPage
+              initialSpeciesId={encyclopediaSpeciesId}
+              mobileListFirst={mobileAtlasListFirst}
+              onClose={() => setEncyclopediaOpen(false)}
+            />
+          </Suspense>
+        </LoadErrorBoundary>
       )}
       {!screenshotMode && (
         <button

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RenderTarget, WebGPUCoordinateSystem } from 'three/webgpu'
 import { uniform } from 'three/tsl'
+import { redraws } from '../lighting/quality.js'
 
 // The reserve as the water surface mirrors it: the scene drawn a second time, small, from the
 // camera's own reflection above the surface. WaterCeiling.jsx bends the picture with the ripples.
@@ -12,7 +13,7 @@ import { uniform } from 'three/tsl'
 const MIRROR_LAYER = 5
 const RESOLUTION = 0.5
 const WIDER = 1.2
-// Draw every second frame; the ripples hide the difference.
+// Draw every second frame, the ones between the sun's shadow map; the ripples hide the difference.
 const INTERVAL = 2
 const SORT_INTERVAL = 45
 // Smaller things than this (radius in WU, 25 cm each) are lost in the ripples: left out.
@@ -90,7 +91,6 @@ export function createWaterMirror(height) {
   reflected.layers.set(MIRROR_LAYER)
   const size = new THREE.Vector2()
   const water = {}
-  let frame = 0
 
   // The camera's reflection in the surface, with everything above the surface cut away.
   function placeCamera(renderer, camera) {
@@ -173,19 +173,20 @@ export function createWaterMirror(height) {
     viewProjection,
     amount,
     update(renderer, scene, camera) {
-      frame += 1
+      const { frame } = redraws
       // The renderer does this itself when it first draws with the camera, which is after this.
       if (camera.coordinateSystem !== renderer.coordinateSystem) {
         camera.coordinateSystem = renderer.coordinateSystem
         camera.updateProjectionMatrix()
       }
       camera.updateMatrixWorld()
-      if (highestElevation(camera) < LEAST_ELEVATION || camera.matrixWorld.elements[13] > height) {
+      // Empty, the surface mirrors only the water's own colour, with no shader to rebuild.
+      if (!redraws.mirror || highestElevation(camera) < LEAST_ELEVATION || camera.matrixWorld.elements[13] > height) {
         amount.value = 0
         mirrorView.active = false
         return
       }
-      if (amount.value > 0 && frame % INTERVAL !== 0) return
+      if (amount.value > 0 && frame % INTERVAL === 0) return
       if (frame % SORT_INTERVAL < INTERVAL || amount.value === 0) sortForMirror(scene)
       renderer.getDrawingBufferSize(size)
       image.setSize(Math.max(1, Math.round(size.x * RESOLUTION)), Math.max(1, Math.round(size.y * RESOLUTION)))

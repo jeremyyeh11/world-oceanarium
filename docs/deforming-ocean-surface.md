@@ -1,7 +1,7 @@
 # Deforming Ocean Surface
 
-> Historical. This surface was replaced in `v0.52.0`; the current one is described in
-> [lighting.md](lighting.md).
+> Historical. This surface was replaced in `v0.53.0`, and its code and HDR sky were removed; the
+> current one is described in [lighting.md](lighting.md).
 
 Status: accepted and promoted as clean `v0.13.0` from the historically labeled `v0.14.0-dev_12` review build after Jeremy reju. The clean number was corrected to follow `v0.12.3`; this feature remained separate from the cinematic-camera branch.
 

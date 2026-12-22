@@ -68,15 +68,19 @@ export const waterTransmittance = /*@__PURE__*/ Fn(([distance]) => {
   return exp(loss.mul(depth).negate()).mul(smoothstep(VANISH[0], VANISH[1], distance).oneMinus())
 })
 
+// The share of a surface's light that reaches the eye, from what the water between leaves (`left`).
+// Less daylight gets down to the sea bed; that shadow gathers with distance, so the foreground keeps
+// its light. The frame's soft light (lighting/framePipeline.js) takes the same share.
+export const surfaceShare = /*@__PURE__*/ Fn(([left]) => (
+  mix(1, mix(seabedLight, 1, heightShare(positionWorld.y)), left.g.oneMinus()).mul(left)
+))
+
 export const waterFogNode = /*@__PURE__*/ Fn(() => {
   const sight = positionWorld.sub(cameraPosition).toVar()
   const distance = sight.length().max(1e-3).toVar()
   const left = waterTransmittance(distance).toVar()
-  // Less daylight reaches the sea bed. The shadow gathers with distance, so the foreground keeps
-  // its light.
-  const light = mix(1, mix(seabedLight, 1, heightShare(positionWorld.y)), left.g.oneMinus())
   const water = waterColor(sight.div(distance), distance)
-  return vec4(output.rgb.mul(light).mul(left).add(water.mul(left.oneMinus())), output.a)
+  return vec4(output.rgb.mul(surfaceShare(left)).add(water.mul(left.oneMinus())), output.a)
 })()
 
 export const waterBackgroundNode = /*@__PURE__*/ Fn(() => waterColor(normalWorldGeometry.normalize(), float(1e4)))()

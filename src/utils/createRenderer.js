@@ -10,6 +10,10 @@ const FORCE_WEBGL = typeof window !== 'undefined'
 // A GPU can be taken away at any time: a driver reset, a phone reclaiming a background tab. One
 // loss is rebuilt as it was. A second soon after is blamed on WebGPU, so the rest of the visit
 // uses WebGL 2, and past that the page stops trying.
+//
+// With the Atlas open over a reserve, one reset takes both their devices, so losses this close
+// together are one. The time kept is the first one's: a GPU lost again and again still adds up.
+const SAME_LOSS_MS = 2000
 const LOSS_WINDOW_MS = 60000
 const MAX_LOSSES = 4
 let losses = []
@@ -17,7 +21,7 @@ let avoidWebGPU = FORCE_WEBGL
 
 function recordLoss() {
   const now = performance.now()
-  losses = [...losses.filter(at => now - at < LOSS_WINDOW_MS), now]
+  if (!(now - losses.at(-1) < SAME_LOSS_MS)) losses = [...losses.filter(at => now - at < LOSS_WINDOW_MS), now]
   if (losses.length > 1) avoidWebGPU = true
   return losses.length < MAX_LOSSES
 }
@@ -68,9 +72,14 @@ export async function createRenderer({ canvas, powerPreference, antialias = fals
   const webgpu = await hasWebGPU(powerPreference)
   const renderer = new WebGPURenderer({ canvas, powerPreference, alpha: false, antialias, forceWebGL: !webgpu })
   await renderer.init()
-  // Browsers that predate the feature three looks for only ever hand out full adapters.
-  if (renderer.backend.isWebGPUBackend) renderer.backend.compatibilityMode = false
-  else {
+  if (renderer.backend.isWebGPUBackend) {
+    // Browsers that predate the feature three looks for only ever hand out full adapters. Without
+    // it three also turned edge smoothing off, so put back what it sets for `antialias`.
+    if (renderer.backend.compatibilityMode) {
+      renderer.backend.compatibilityMode = false
+      renderer._samples = antialias ? 4 : 0
+    }
+  } else {
     deleteOnlyBuiltShaders(renderer.backend)
     // r3f calls this once the renderer is disposed. Browsers keep about 16 WebGL contexts and then
     // drop the oldest, which would be the tank's, so a closed Atlas has to give its own back at once.

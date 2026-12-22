@@ -10,7 +10,8 @@ Versioning convention notes:
 
 ## v0.50.2 — Faster first load
 
-Status: in development, `v0.50.2-dev_1` (2026-12-22), branch `feat/faster-load`.
+Status: in development, `v0.50.2-dev_1` (2026-12-22), branch `feat/faster-load`,
+[PR #205](https://github.com/jeremyyeh11/world-oceanarium/pull/205).
 
 ### Loading
 

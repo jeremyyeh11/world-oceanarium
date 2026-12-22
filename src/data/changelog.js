@@ -18,6 +18,22 @@ export const VISITOR_CHANGELOG = [
     ],
   },
   {
+    version: 'v0.50.3',
+    date: '2026-12-22',
+    title: 'A quicker way into The Reefs',
+    changes: [
+      ['fix', 'The Reefs opens much sooner: its corals are ready when you arrive, instead of being set in place on your device each time.'],
+    ],
+  },
+  {
+    version: 'v0.50.2',
+    date: '2026-12-22',
+    title: 'Faster loading',
+    changes: [
+      ['fix', 'The oceanarium loads faster, most of all on a phone: the first visit downloads far less, and later visits reuse it.'],
+    ],
+  },
+  {
     version: 'v0.50.1',
     date: '2026-11-10',
     title: 'Turtles and a young manta in The Shallows',

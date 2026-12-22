@@ -12,7 +12,7 @@ const result = await build({
   plugins: [{ name: 'landscape-context', setup(b) {
     b.onResolve({ filter: /^react$|^three-mesh-bvh$|^three(\/.*)?$/ }, args => ({ path: pathToFileURL(require.resolve(args.path)).href, external: true }))
     b.onResolve({ filter: /@react-three\/fiber|hooks\/useEnvironmentLoading|loading\/environmentRuntime/ }, args => ({ path: args.path, namespace: 'stub' }))
-    b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: args.path.includes('environmentRuntime') ? 'export const environmentLoader={onRetire:()=>()=>{}}' : args.path.includes('useEnvironmentLoading') ? 'export const useEnvironmentGLTF=()=>{},useEnvironmentTextures=()=>{}' : 'export const useFrame=()=>{}' }))
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: args.path.includes('environmentRuntime') ? 'export const environmentLoader={onRetire:()=>()=>{}}' : args.path.includes('useEnvironmentLoading') ? 'export const useEnvironmentGLTF=()=>{},useEnvironmentTextures=()=>{},useEnvironmentJSON=()=>{}' : 'export const useFrame=()=>{}' }))
   } }],
 })
 const { mergeKitModels, staghornLods, applyCoralSway, installLodDebug } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`).catch(error => { throw new Error(error.message) })

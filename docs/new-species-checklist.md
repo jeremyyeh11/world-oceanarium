@@ -31,6 +31,7 @@ Write this before implementation:
 - [ ] **Compute the animal's size in world units before anything else** (`1 WU = 25 cm`) and compare it against the smallest shipping species, Spotted Sardinella at `1.08` WU / 27 cm. If it lands far below that, resolve it now — pick a larger species in the group, accept it as a near-camera-only detail animal, or conclude it does not earn a tank slot. A motion design built around detail the viewer cannot resolve is wasted work.
 - [ ] Inspect the supplied GLB before adding data: mesh names/counts, vertices, materials, bounds, root orientation, bones/skinning, clips, and source length.
 - [ ] Textures: list every embedded image's size and name. Shrink oversized photo textures (a fish this size is about 2 MB in all); an image named after a Commons/Flickr file needs its licence looked up and credited.
+- [ ] PNG textures: run `python scripts/convert-textures-webp.py <model.glb>` (WebP, same size, alpha exact) once the model is final. `npm test` fails on a GLB with a PNG over 100 KB. Keep the source PNG with the Blender file: work from it, not from the WebP.
 - [ ] Alpha: measure the texture's alpha. If it is solid, leave `alphaBlend`/`alphaTest` off and drop BLEND; `alphaBlend` on a model whose body and fins share one material draws the far side over the near.
 - [ ] Normals: measure the share of vertex normals pointing away from the mesh centre. Supplied exports have come in inside out (re-check every re-send); flip the winding and normals if so. Flat shading is the intended art style, never a defect to smooth.
 - [ ] A coral or other rooted model marks its root with the object origin: use it as the holdfast, never a computed lowest point.
@@ -85,8 +86,8 @@ Write this before implementation:
 - [ ] Landscape mobile: existing desktop-style Atlas layout remains usable unless a deliberate species-specific exception is designed.
 - [ ] Capture the new species at desktop, portrait mobile, and landscape mobile. Inspect edge clearance, scale readability, text collision, and stage contrast.
 - [ ] Confirm the specimen moves in Atlas when its intended presentation includes procedural motion.
-- [ ] **Atlas list tile.** Capture `public/atlas/<slug>-thumbnail.png` as soon as the species swims in a tank, and set `atlasThumbnail` on the entry: a square three-quarter head close-up facing left, rendered with only the target fish visible (no other fish in frame), as the mako's and whale shark's are. Do it in the same build that first shows the species, not at promotion. `npm run build` runs `scripts/verify-atlas-tiles.mjs` first: it warns on a `-dev_` version and fails a clean version while any Atlas species has no tile.
-  - How: render it rather than waiting for a lucky pose. In the dev tank, freeze `performance.now`, grab `{ scene, camera, renderer }` through an `onBeforeRender` hook, hide points, instanced meshes and every other small mesh (keep water and background), place a fresh `PerspectiveCamera` (fov about 40) a few WU beside and ahead of the head, render, and call `toDataURL()` in the same task (the drawing buffer is not preserved, so a later read is blank). Restore visibility. Crop square with a little margin round the snout, about 470 px, and check the PNG by eye before committing.
+- [ ] **Atlas list tile.** Capture `public/atlas/<slug>-thumbnail.webp` as soon as the species swims in a tank, and set `atlasThumbnail` on the entry: a square three-quarter head close-up facing left, rendered with only the target fish visible (no other fish in frame), as the mako's and whale shark's are. Do it in the same build that first shows the species, not at promotion. `npm run build` runs `scripts/verify-atlas-tiles.mjs` first: it warns on a `-dev_` version and fails a clean version while any Atlas species has no tile.
+  - How: render it rather than waiting for a lucky pose. In the dev tank, freeze `performance.now`, grab `{ scene, camera, renderer }` through an `onBeforeRender` hook, hide points, instanced meshes and every other small mesh (keep water and background), place a fresh `PerspectiveCamera` (fov about 40) a few WU beside and ahead of the head, render, and call `toDataURL()` in the same task (the drawing buffer is not preserved, so a later read is blank). Restore visibility. Crop square with a little margin round the snout, about 470 px, check the PNG by eye, then convert it with `python scripts/convert-textures-webp.py <tile.png>`.
   - A landscape species (coral) uses an in-tank close-up of it in place, not an isolated render.
 
 ## 7. Creature data and release safety
@@ -122,6 +123,6 @@ Report these plainly:
 - Biological/behavioral contract and any deliberate simplification.
 - Asset contract: scale, animation path, root/bone follow target, and Atlas pose.
 - Screenshots/video: tank, desktop Atlas, portrait mobile Atlas, landscape mobile Atlas.
-- The Atlas list tile (the new `public/atlas/<slug>-thumbnail.png`).
+- The Atlas list tile (the new `public/atlas/<slug>-thumbnail.webp`).
 - Exact checks run and their result.
 - Review URL/version/commit, with clear distinction between technical gates and requested visual/feel approval.

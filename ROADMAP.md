@@ -167,6 +167,29 @@ Review gates:
 
 ## Shipped, with open follow-ups
 
+### The Reefs' baked corals
+
+Status: shipped in clean `v0.50.3` (2026-12-22), accepted from `v0.50.3-dev_1`,
+[PR #206](https://github.com/jeremyyeh11/world-oceanarium/pull/206), from the load audit of `v0.50.1`.
+
+- [x] Coral and clam placement solved ahead of time (`npm run bake:corals`) with a stale-file test in CI.
+- [x] Jeremy accepted #206 for clean promotion and merge on 2026-12-22.
+- [ ] Time to enter The Reefs on a physical phone. `Backlog`
+
+### Faster first load
+
+Status: shipped in clean `v0.50.2` (2026-12-22), accepted from `v0.50.2-dev_1`,
+[PR #205](https://github.com/jeremyyeh11/world-oceanarium/pull/205), from a load audit of `v0.50.1`.
+
+- [x] WebP fish textures and Atlas tiles, no Atlas download on the landing screen, year-long caching, local fonts.
+- [x] Jeremy accepted #205 for clean promotion and merge on 2026-12-22.
+- [ ] Physical-phone check of the fish textures and the first load. `Backlog`
+- [x] Bake The Reefs' coral placement at build time (shipped in `v0.50.3`, above).
+- [ ] Shader link freeze entering The Reefs (about 3 s on a desktop, 27 programs): link in the background
+  and share programs between species. Turning `checkShaderErrors` off only moves the wait. `Backlog`
+- [ ] Split the bundle so the landing screen does not wait for the 3D code (488 KB to about 120 KB). `Backlog`
+- [ ] The Reefs needs about 390 MB of decoded textures, the others about 80 MB: measure on a phone first. `Backlog`
+
 ### The Shallows seagrass
 
 Status: shipped in clean `v0.50.0` (2026-11-05), accepted by Jeremy: "merge both to main".

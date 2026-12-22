@@ -38,6 +38,7 @@ export function createEnvironmentManifests(tanks = TANKS, species = SPECIES, lan
       if (landscape.seaFans) add('gltf', landscape.seaFans.kit.path)
       if (landscape.leatherCorals) add('gltf', landscape.leatherCorals.kit.path)
       if (landscape.giantClams) add('gltf', landscape.giantClams.kit.path)
+      if (landscape.placedCorals) add('json', landscape.placedCorals)
     }
     return { id: tank.id, assets: [...assets.values()] }
   })

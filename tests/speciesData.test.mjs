@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { SPECIES, TANKS } from '../src/data/species.js'
-import { atlasWarmupUrls } from '../src/loading/atlasWarmup.js'
 import { ENVIRONMENT_MANIFESTS } from '../src/loading/environmentManifest.js'
 import { creaturesForTank, resolveSpecies } from '../src/utils/speciesLookup.js'
 
@@ -60,7 +59,6 @@ assert.equal(trevally.model.followAim, 'root')
 assert.ok(Math.abs(trevally.model.scale * 1.199503779411316 - trevally.swim.bodyLengthWU) < 1e-6, 'total length, mouth to lower lobe tip, defines world scale')
 assert.equal(trevally.model.proceduralAnimation.type, 'caudal-vertex')
 assert.ok(existsSync(new URL(`../public${trevally.model.path}`, import.meta.url)), 'trevally model exists')
-assert.ok(atlasWarmupUrls([trevally]).includes(trevally.model.path))
 for (const alias of [trevally.id, trevally.name, trevally.scientificName]) {
   const creature = { id: 'intake-trevally', species: alias, alive: true, size: 0.6 }
   assert.equal(resolveSpecies(creature), trevally)
@@ -77,8 +75,8 @@ assert.ok(ENVIRONMENT_MANIFESTS.find(manifest => manifest.id === 'the-shallows')
   assert.equal(turtle.model.proceduralAnimation.type, 'foil-flap-vertex')
   assert.ok(Math.abs(turtle.model.scale * 1 - turtle.swim.bodyLengthWU) < 1e-9, 'the 1-unit shell is the body length')
   assert.ok(!turtle.hiddenInAtlas)
-  assert.equal(turtle.atlasThumbnail, '/atlas/chelonia-mydas-thumbnail.png')
-  assert.deepEqual(atlasWarmupUrls([turtle]), [turtle.atlasThumbnail, turtle.model.path], 'the Atlas warms the shipped turtle tile and model')
+  assert.equal(turtle.atlasThumbnail, '/atlas/chelonia-mydas-thumbnail.webp')
+  assert.ok(existsSync(new URL(`../public${turtle.atlasThumbnail}`, import.meta.url)), 'the turtle tile exists')
   assert.ok(ENVIRONMENT_MANIFESTS.find(manifest => manifest.id === 'the-shallows').assets.some(asset => asset.url === turtle.model.path))
   for (const alias of [turtle.id, turtle.name, turtle.scientificName]) {
     const creature = { id: 'intake-turtle', species: alias, alive: true, size: 0.8 }
@@ -118,7 +116,6 @@ assert.ok(!tuna.hiddenInAtlas, 'the supplied tuna is available in Atlas')
 assert.equal(tuna.model.path, '/models/fish/thunnus-albacares/thunnus-albacares.glb')
 assert.equal(tuna.model.followAim, 'root', 'a static tuna has no follow bone')
 assert.ok(Math.abs(tuna.model.scale * 2.240529417991638 - tuna.swim.bodyLengthWU) < 1e-6, 'tuna uses fork length, excluding extended caudal tips')
-assert.ok(atlasWarmupUrls([tuna]).includes(tuna.model.path))
 for (const asset of [tuna.model.path, tuna.atlasThumbnail]) {
   assert.ok(existsSync(new URL(`../public${asset}`, import.meta.url)), `tuna asset exists: ${asset}`)
 }
@@ -138,7 +135,6 @@ assert.equal(unicornfish.model.path, '/models/fish/naso-unicornis/naso-unicornis
 assert.ok(Math.abs(unicornfish.model.scale * 57.402793884277344 - unicornfish.swim.bodyLengthWU) < 1e-6, 'fork length, not tail-tip bounds, defines world scale')
 assert.equal(unicornfish.atlasDetails.maxLengthLabel, 'Fork length')
 assert.equal(unicornfish.model.proceduralAnimation.type, 'caudal-vertex')
-assert.ok(atlasWarmupUrls([unicornfish]).includes(unicornfish.model.path))
 for (const alias of [unicornfish.id, unicornfish.name, unicornfish.scientificName]) {
   const creature = { id: 'intake-unicornfish', species: alias, alive: true, size: 0.6 }
   assert.equal(resolveSpecies(creature), unicornfish)

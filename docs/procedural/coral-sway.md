@@ -276,7 +276,7 @@ upright, and were too few. Since `dev_3`:
   candidate fans per rock (was 1–3), up to the same 30 host rocks. The shipped kits produce
   25 fans on 19 sites, all three shapes, five centres in the phone camera crop. Wall orientation,
   per-fan clearance, visibility threshold and size range are unchanged; all holdfasts remain
-  inside rock. Placement still runs in the existing preparation slices, with no new frame work.
+  inside rock. Placement is baked (`npm run bake:corals`), with no work in the browser.
 - Sway (`dev_8`, Jeremy: +20% intensity, no faster): `bend` 0.05 → 0.06 scales the complete
   displacement by 1.2 in the tank and Atlas. Period 7 s, flutter share 0.25 and its 2.7×
   frequency multiplier stay unchanged. The larger clearance still gives 25 fans on 19 sites.

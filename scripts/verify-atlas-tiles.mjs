@@ -15,7 +15,7 @@ for (const species of SPECIES) {
   if (species.hiddenInAtlas) continue
   const tile = species.atlasThumbnail
   if (!tile) {
-    problems.push(`${species.id}: no atlasThumbnail (expected /atlas/${species.id}-thumbnail.png)`)
+    problems.push(`${species.id}: no atlasThumbnail (expected /atlas/${species.id}-thumbnail.webp)`)
   } else if (!fs.existsSync(path.join(repoRoot, 'public', tile))) {
     problems.push(`${species.id}: atlasThumbnail ${tile} is missing from public/`)
   }

@@ -22,6 +22,44 @@ Contract, settings and measurements: `docs/lighting.md`.
 - Phones and tablets use a smaller shadow map, redrawn less often, and fewer occlusion samples.
 - `?lighting=classic` shows the previous look for comparison during review.
 
+## v0.50.3 — The Reefs opens faster
+
+Status: clean `v0.50.3` (2026-12-22), accepted from `v0.50.3-dev_1`, branch `feat/bake-coral`,
+[PR #206](https://github.com/jeremyyeh11/world-oceanarium/pull/206).
+
+### Loading
+
+- Where each of The Reefs' 467 corals and clams stands is worked out once with `npm run bake:corals`
+  and shipped as a 26 KB (Brotli) file, instead of on every visitor's device. Entering The Reefs on a
+  desktop falls from 21–25 s to 5–11 s (three runs each, local production builds; the 11 s run hit
+  the shader-link freeze, which is unchanged). No phone measurement yet.
+- The reef is the same: all 198 landscape meshes have the same vertex counts, and their average
+  positions match `v0.50.1` to 0.001 WU.
+- `tests/bakedCorals.test.mjs` places the corals again in `npm test` and fails when the shipped file
+  no longer matches the rocks, kits, settings or placement code.
+- Rock building and kit reading moved out of `Landscape.jsx` into `landscapeRocks.js` and `coralKits.js`,
+  shared by the tank and the bake.
+
+## v0.50.2 — Faster first load
+
+Status: clean `v0.50.2` (2026-12-22), accepted from `v0.50.2-dev_1`, branch `feat/faster-load`,
+[PR #205](https://github.com/jeremyyeh11/world-oceanarium/pull/205).
+
+### Loading
+
+- Fish and coral PNG textures are WebP at quality 95, same pixel size, alpha exact: 27 MB less
+  inside the GLBs. The Open Sea, the first reserve a phone loads, falls from about 17 MB to 4 MB.
+  Geometry is byte-identical (`scripts/convert-textures-webp.py` checks it). The 31 Atlas tiles
+  are WebP too: 7.9 MB to 1.2 MB. JPEGs were already efficient and are untouched.
+- The landing screen no longer downloads the whole Atlas (about 39 MB) in the background
+  (`atlasWarmup.js` removed). Tiles load when the Atlas opens and a model when it is picked, so
+  the first look at a species has a short wait.
+- Files keep for a year in the browser (`vercel.json`): the bundle by its hashed name, and models,
+  tiles, the sky map and reserve cards by a content hash in the URL (`src/utils/assetUrl.js`).
+- Pixelify Sans, Jersey 15 and IBM Plex Mono are served from the site (`src/fonts/`) instead of
+  Google Fonts, which held up the first paint.
+- `tests/textures.test.mjs` fails when a GLB carries a PNG over 100 KB or an Atlas tile is a PNG.
+
 ## v0.50.1 — Release audit follow-ups
 
 Status: clean `v0.50.1` (2026-11-10), accepted from `v0.50.1-dev_1`, branch `fix/audit-follow-ups`,

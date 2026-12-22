@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { buildGraph } from '@react-three/fiber'
+import { assetUrl } from '../utils/assetUrl.js'
 
 const draco = new DRACOLoader().setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/')
 const gltfLoader = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
@@ -54,7 +55,7 @@ export async function loadEnvironmentAsset(asset, { signal, beforeDecode = () =>
   const timeout = setTimeout(abort, 30000)
   let blobUrl
   try {
-    const response = await fetch(asset.url, { signal: controller.signal })
+    const response = await fetch(assetUrl(asset.url), { signal: controller.signal })
     if (!response.ok) throw new Error(`Asset request failed (${response.status}): ${asset.url}`)
     const buffer = await response.arrayBuffer()
     clearTimeout(timeout) // Network timeout excludes intentionally paused speculative decode.
@@ -71,6 +72,8 @@ export async function loadEnvironmentAsset(asset, { signal, beforeDecode = () =>
     } else if (asset.kind === 'texture') {
       blobUrl = URL.createObjectURL(new Blob([buffer]))
       value = await textureLoader.loadAsync(blobUrl)
+    } else if (asset.kind === 'json') {
+      value = JSON.parse(new TextDecoder().decode(buffer))
     } else throw new Error(`Unsupported environment asset kind: ${asset.kind}`)
     const resources = resourcesOf(value)
     if (controller.signal.aborted) { resources.dispose(); throw new Error(`Asset load cancelled: ${asset.url}`) }

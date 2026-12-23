@@ -10,6 +10,12 @@ assert.deepEqual([chooseQuality('?quality=lite', false).tier, chooseQuality('?qu
 assert.equal(chooseQuality('?quality=high', true).tier, 'high')
 assert.deepEqual([chooseQuality('?quality=toString', false).tier, chooseQuality('?quality=toString', false).forced], ['high', false])
 
+// The cel look leaves out the steps that only drop what it does without; the smooth one has them all.
+assert.deepEqual(chooseQuality('', false, true).steps, [0, 1, 3, 4].map(i => QUALITY.high[i]))
+assert.deepEqual(chooseQuality('', true, true).steps, [0, 2, 3].map(i => QUALITY.lite[i]))
+assert.equal(chooseQuality('', false, false).steps, QUALITY.high)
+assert.equal(chooseQuality('', false, true).luxury, true)
+
 // A step may only change what follows the scene: samples or buffers would rebuild every shader.
 for (const steps of Object.values(QUALITY)) {
   for (const step of steps) assert.deepEqual([step.samples, step.split], [steps[0].samples, steps[0].split])

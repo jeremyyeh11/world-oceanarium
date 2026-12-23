@@ -5,6 +5,35 @@ the browser has it, its WebGL 2 backend everywhere else. Both run the same shade
 TSL nodes. Never add GLSL, `onBeforeCompile`, `ShaderMaterial`, `wgslFn` or `glslFn`: they work on
 one backend at most.
 
+## The cel look
+
+Light, shadow and water come in a few flat bands with clean edges instead of gradients, so photo-textured
+rock, painted animals and water look drawn by one hand. It is the default; `?look=real` brings back the
+smooth look, whose shaders are as they were (`CEL` is read as a shader is built). The rest of this page
+describes the smooth look; what the cel look does otherwise:
+
+- **Settings** — `src/lighting/cel.js`, one line each with its meaning and range. All are uniforms.
+  `?cel=rockTone:0.8,outline:0` tries values without a rebuild, and also takes the names in
+  `LOOK_SETTINGS` (`src/data/lightingLooks.js`) for a reserve's own numbers and colours
+  (`waterLow:0x051a40`). A reserve keeps its own under `cel` in its look, those from `cel.js` under
+  `cel.settings`. `contact` alone is the same for every reserve: whether it is 0 decides what is built.
+- **Surfaces** — `src/lighting/celLight.js` takes the place of three's lighting model for every standard
+  material: the sun in three bands, shade in three tones (up, level, down) taken from the painted
+  environment, one hard glint. A thrown shadow and a side turned away are the same band. `crisp()` is
+  the edge to use everywhere: one pixel wide, from `fwidth`.
+- **Pictures** — `src/utils/flatPicture.js` smooths a photo as it loads (about 30 ms each), and
+  `fewTones()` cuts it into steps of brightness. How far, per species: `fishFlatness()` in
+  `fishSituationalLight.js`; corals: `src/utils/coralPaint.js`. Rock and sand are painted from their
+  place in the world, not from photos (`sceneryMaterials.js`).
+- **Water** — `heightFog.js` cuts the open water into tones and the haze into layers. Haze on animals and
+  corals stays smooth: they would flash as they cross from one layer to the next.
+- **Surface, shafts, specks** — a few broad ripples, no mirrored reef; two slices of flat blades; fewer,
+  flat specks.
+- **Frame** — contour lines (`src/lighting/outline.js`) in place of contact shade and glow. The scene
+  pass's second buffer holds how near things are, not soft light. A solid thing gets a line if it
+  writes depth and is not see-through; fans, grass (by its mesh name) and the sea bed (the one mesh of two
+  materials) get none.
+
 ## Changing a reserve
 
 Edit its entry in `src/data/lightingLooks.js`, which explains each setting. A reserve with no entry
@@ -86,6 +115,9 @@ without each window's longest tenth, so a few held-up frames as files load do no
 frames drawn behind the loading screen. It tries one step back up after half a minute of quick
 frames, and stops trying once a climb does not last. If the lowest step did not make frames at least
 10% shorter, the graphics card was not the cause and step 0 returns for good (`high`: step 1).
+
+The cel look has neither glow nor, by default, contact shade, so its lists leave out the steps that only drop
+those.
 
 No step builds shaders: a change comes in the middle of a dive, and building them froze the picture for
 70 to 180 ms. `framePipeline.js` builds everything step 0 asks for, once, and the other steps only

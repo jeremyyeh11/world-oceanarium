@@ -1,0 +1,190 @@
+import * as THREE from 'three'
+import { LightingModel, LightsNode, Lighting, MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
+import {
+  Fn, diffuseColor, dot, faceDirection, float, floor, fract, fwidth, max, metalness, min, mix, normalView, normalViewGeometry,
+  positionView, positionViewDirection, renderGroup, smoothstep, uniform, vec3, vec4, cameraViewMatrix,
+} from 'three/tsl'
+import { CEL, cel } from './cel.js'
+
+// How a surface takes the light in the cel look (docs/lighting.md): the sun in three flat bands, the
+// light from all round in three flat tones, one hard glint, and nothing in between. It takes the
+// place of three's own lighting model wherever a standard material is lit (celLights below), so no
+// material asks for it.
+//
+// A shadow thrown on something and a side turned from the sun are the same band, so they join into
+// one shape. A flat facet has one angle to the sun, so it is one flat tone.
+
+const LUMA = vec3(0.2126, 0.7152, 0.0722)
+
+// 0 below `edge`, 1 above it, with a line one pixel wide between, or `soft` wide if that is more.
+// `value` must be continuous: its slope on the screen gives the pixel's width.
+export const crisp = (value, edge, soft = 0.0001) => value.sub(edge).div(max(fwidth(value), soft)).add(0.5).clamp()
+
+// The light from all round in its three tones, written per scene by SceneLighting.jsx
+// (`scene.userData.softLight`), so another reserve or the Atlas needs no new shaders.
+const tone = key => uniform(new THREE.Color(0x0d3f92)).setGroup(renderGroup)
+  .onRenderUpdate(({ scene }, self) => scene?.userData.softLight?.[key] ?? self.value)
+const softUp = tone('up')
+const softSide = tone('side')
+const softDown = tone('down')
+
+// A colour with its brightness pulled to a few even steps. Hue stays. Where a picture
+// is busier than the pixels can show, the steps give way to the picture's own average, or they would
+// sparkle.
+export const fewTones = /*@__PURE__*/ Fn(([colour]) => {
+  const brightest = max(colour.r, max(colour.g, colour.b)).max(1e-4).toVar()
+  const level = brightest.pow(1 / 2.2).mul(cel.tones).toVar()
+  const wide = fwidth(level).toVar()
+  const part = fract(level)
+  const stepped = floor(level).add(part.sub(0.5).div(wide.max(0.02)).add(0.5).clamp())
+  const share = cel.toneShare.mul(wide.mul(1.5).oneMinus().clamp())
+  const flat = colour.mul(mix(level, stepped, share).div(cel.tones).pow(2.2).div(brightest)).toVar()
+  return mix(vec3(dot(flat, LUMA)), flat, cel.pictureColour).max(0)
+})
+
+class CelLightingModel extends LightingModel {
+  // `drawn`: the material already paints itself in flat tones, and its shape is smooth.
+  constructor({ drawn = false } = {}) {
+    super()
+    this.drawn = drawn
+  }
+
+  start(builder) {
+    const { material } = builder
+    // A fine relief would break the bands into crumbs, so only the shape itself counts, or the
+    // normal a material works out in nodes.
+    let normal = normalView
+    if (material.normalMap && !material.normalNode) {
+      normal = normalViewGeometry
+      if (material.side === THREE.DoubleSide) normal = normal.mul(faceDirection)
+      else if (material.side === THREE.BackSide) normal = normal.negate()
+    }
+    this.normal = normal.toVar()
+    this.height = dot(this.normal, cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz).toVar()
+    // Corals (components/Landscape.jsx paintCoral) are too knobbly for two bands of sun: they have one,
+    // in between.
+    this.coral = material.userData.isCoral
+    // A fan, a thin sheet of round branches, is lit the same whichever way it stands, and lets much of the
+    // light through to itself and its neighbours: only part of a thrown shadow falls on it, and its shade
+    // keeps more of its own colour.
+    this.sheet = this.coral && material.alphaToCoverage
+    this.animal = Boolean(material.metalnessNode)
+    this.colour = (this.drawn || this.sheet ? diffuseColor.rgb : fewTones(diffuseColor.rgb)).toVar()
+    this.soft = this.drawn ? float(0.0001) : cel.facetSoft
+    super.start(builder)
+  }
+
+  direct({ lightDirection, lightColor, lightNode, reflectedLight }) {
+    // The reserve's sun keeps its colour and its caustics apart (SceneLighting.jsx), which leaves
+    // the bare shadow here. Any other light throws none.
+    const own = lightNode.light?.userData.cel
+    const facing = dot(this.normal, lightDirection).toVar()
+    const open = own ? crisp(lightColor.g, cel.shadowEdge) : float(1)
+    const lit = (this.sheet ? open.mul(0.4).add(0.6) : min(crisp(facing, cel.sunEdge, this.soft), open)).toVar()
+    let full = min(crisp(facing, cel.sunFullEdge, this.soft), open).toVar()
+    // On an animal far off, the brightest band is a line finer than a pixel along its back, which would
+    // sparkle as it swims.
+    const near = smoothstep(25, 70, positionView.length()).oneMinus().toVar()
+    if (this.animal) full = full.mul(near)
+    const strength = (own ? own.colour : lightColor).div(Math.PI).toVar()
+    let share = this.coral ? lit.mul(cel.sunMid.add(cel.sunFull).mul(0.5)) : mix(lit.mul(cel.sunMid), cel.sunFull, full)
+    if (own?.caustics && !this.coral) share = share.add(own.caustics.mul(full).mul(cel.causticLight))
+    reflectedLight.directDiffuse.addAssign(this.colour.mul(strength).mul(share))
+    // Glint: the part of a wet or silver skin that mirrors the sun to the eye, as one hard shape.
+    // `metalness` carries how strong it is (utils/fishSituationalLight.js).
+    const half = lightDirection.add(positionViewDirection).normalize()
+    const glint = crisp(dot(this.normal, half), cel.glintEdge).mul(lit).mul(near).mul(metalness)
+    reflectedLight.directSpecular.addAssign(strength.mul(glint).mul(cel.glint))
+  }
+
+  indirect({ context: { reflectedLight, ambientOcclusion } }) {
+    const up = crisp(this.height, cel.softUpEdge, this.soft)
+    const down = crisp(this.height.negate(), cel.softDownEdge, this.soft)
+    const own = this.sheet ? softUp : mix(mix(softSide, softUp, up), softDown, down)
+    const light = mix(softSide, own, cel.softSpread).mul(cel.softLight).toVar()
+    // Even a dark thing in shadow takes some of the water's colour, so no shadow is black.
+    const washed = mix(this.colour, vec3(dot(this.colour, LUMA).max(cel.washFloor)), this.sheet ? cel.wash.mul(0.4) : cel.wash)
+    reflectedLight.indirectDiffuse.addAssign(washed.mul(light).mul(ambientOcclusion))
+  }
+}
+
+// For scenery that paints itself in flat tones (components/sceneryMaterials.js).
+export class DrawnNodeMaterial extends MeshStandardNodeMaterial {
+  static get type() {
+    return 'DrawnNodeMaterial'
+  }
+
+  setupLightingModel() {
+    return new CelLightingModel({ drawn: true })
+  }
+}
+
+// The scene's lights, handing every standard material the cel model. The painted environment is left
+// out of the shader: its three tones stand in for it.
+export class CelLightsNode extends LightsNode {
+  static get type() {
+    return 'CelLightsNode'
+  }
+
+  setupLightsNode(builder) {
+    const lights = super.setupLightsNode(builder)
+    return CEL && [CelLightingModel, PhysicalLightingModel].some(model => builder.context.lightingModel instanceof model)
+      ? lights.filter(light => light.constructor.type !== 'EnvironmentNode')
+      : lights
+  }
+
+  setup(builder) {
+    const { context } = builder
+    if (CEL && context.lightingModel instanceof PhysicalLightingModel) context.lightingModel = new CelLightingModel()
+    const { lightingModel } = context
+    if (!lightingModel) return super.setup(builder)
+    const { finish } = lightingModel
+    lightingModel.finish = current => {
+      finish.call(lightingModel, current)
+      this.finished(current)
+    }
+    const outgoing = super.setup(builder)
+    lightingModel.finish = finish
+    return outgoing
+  }
+
+  // For a kind of lights that wants something from each lit pixel (ambientSplit.js).
+  finished() {}
+}
+
+export class CelLighting extends Lighting {
+  createNode(lights = []) {
+    return new CelLightsNode().setLights(lights)
+  }
+}
+
+// Lights everything the renderer draws by itself: the reflection, the Atlas, phones. The frame's own
+// pass brings its lights along (lighting/ambientSplit.js).
+export function useCelLights(renderer) {
+  if (CEL && !(renderer.lighting instanceof CelLighting)) renderer.lighting = new CelLighting()
+}
+
+// The light a face looking straight up, level or straight down gets from all round, from
+// `skyAt(up, color)`, the painted environment's colour toward a height (sine of its angle). Under a
+// strong sun they are raised together, so shade stays a colour and never sinks to black. `sun`: the
+// sun's light (Color).
+export function softTones(skyAt, sun) {
+  const tones = { up: new THREE.Color(0), side: new THREE.Color(0), down: new THREE.Color(0) }
+  const color = new THREE.Color()
+  const STEPS = 128
+  for (let i = 0; i < STEPS; i += 1) {
+    const up = ((i + 0.5) / STEPS) * 2 - 1
+    const slice = 2 / STEPS
+    skyAt(up, color)
+    const add = (sum, share) => { sum.r += color.r * share; sum.g += color.g * share; sum.b += color.b * share }
+    add(up > 0 ? tones.up : tones.down, 2 * Math.abs(up) * slice)
+    add(tones.side, (2 / Math.PI) * Math.sqrt(1 - up * up) * slice)
+  }
+  const luma = ({ r, g, b }) => r * 0.2126 + g * 0.7152 + b * 0.0722
+  const least = (cel.shade.value * luma(sun) * cel.sunFull.value) / Math.PI
+  const raise = Math.max(1, least / Math.max(luma(tones.side), 1e-4))
+  // What faces down over a dark sea bed would be a hole in the picture.
+  tones.down.lerp(tones.side, 0.35)
+  for (const key in tones) tones[key].multiplyScalar(raise)
+  return tones
+}

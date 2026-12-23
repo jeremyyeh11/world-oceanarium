@@ -7,6 +7,8 @@ import { abs, attribute, positionLocal, sin, smoothstep, uniform } from 'three/t
 import { installLodDebug } from '../utils/lodDebug'
 import { getSardineInstances, getSardineLod1Instances } from './sardineInstanceRegistry'
 import { hashString } from '../utils/hash'
+import { CEL } from '../lighting/cel'
+import { flatPicture } from '../utils/flatPicture'
 import { SARDINE_MATERIAL_ROUGHNESS } from '../utils/sardineMaterials'
 import { applyFishSkin, fishSilver } from '../utils/fishSituationalLight'
 import { SARDINE_INSTANCE_DEBUG_GLOBAL } from '../utils/debugIdentifiers'
@@ -73,6 +75,7 @@ class SardineWiggleMaterial extends MeshStandardNodeMaterial {
 function addSardineWiggleMaterial(source, { amplitude = 0.018, frequency = 5.0, speed = 3.2 } = {}) {
   const material = new SardineWiggleMaterial()
   if (source) material.copy(source)
+  if (CEL) material.map = flatPicture(material.map)
   // As toNodeMaterial marks its own: still a lit surface to whoever asks.
   material.isMeshStandardMaterial = true
   material.transparent = false

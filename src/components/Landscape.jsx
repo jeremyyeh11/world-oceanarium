@@ -16,8 +16,10 @@ import { kitModels, meshesByName } from './coralKits'
 import { decodeCorals } from './bakedCorals'
 import { addSwayAttributes, applyCoralSway, useSwayClock } from '../utils/coralSway'
 import { installLodDebug, tagLodGeometry } from '../utils/lodDebug'
+import { CEL } from '../lighting/cel'
+import { paintCoral } from '../utils/coralPaint'
 import { toNodeMaterial } from '../utils/nodeMaterial'
-import { makeRockMaterial } from './sceneryMaterials'
+import { broadRocks, makeRockMaterial } from './sceneryMaterials'
 
 // Rocks for a tank landscape (src/data/landscapes.js), kitbashed from the landscape's kit of
 // modelled rocks. Every piece and rubble chunk is transformed, given fresh UVs and baked into
@@ -156,10 +158,10 @@ function useCoralKit(kit, debugLodView) {
       texture.needsUpdate = true
     }
     color.colorSpace = THREE.SRGBColorSpace
-    return new MeshStandardNodeMaterial({
+    return paintCoral(new MeshStandardNodeMaterial({
       map: color, normalMap: normal, roughness: 0.85, metalness: 0, envMapIntensity: 0.35,
       side: kit.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    })
+    }))
   }), [kit, maps])
   useEffect(() => () => materials.forEach(material => material.dispose()), [materials])
   useLodDebugMaterials(materials, debugLodView)
@@ -644,6 +646,7 @@ function useStaticKit(kit, debugLodView, prefix, sway = null) {
       material.side = THREE.FrontSide
       material.transparent = false
       material.depthWrite = true
+      paintCoral(material)
       material.roughness = 0.9
       material.metalness = 0
       material.envMapIntensity = 0.35
@@ -764,6 +767,7 @@ function useSwayKit(kit, sway, debugLodView, { prefix = 'fan', doubleSided = tru
       material.side = doubleSided ? THREE.DoubleSide : THREE.FrontSide
       material.transparent = false
       material.depthWrite = true
+      paintCoral(material)
       material.alphaToCoverage = material.alphaTest > 0
       // Lit through from either side (applyCoralSway), a lattice would bleach under the full sun.
       if (material.alphaTest > 0) material.color.multiplyScalar(0.8)
@@ -889,7 +893,7 @@ export default function Landscape({ landscape, environmentId, debugLodView = fal
   const { kit } = landscape
   const gltf = useGLTF(kit.path)
   const textures = useTexture(kit.textures)
-  const rocks = useMemo(() => meshesByName(gltf.scene), [gltf])
+  const rocks = useMemo(() => (CEL ? broadRocks : meshes => meshes)(meshesByName(gltf.scene)), [gltf])
 
   const material = useMemo(() => {
     for (const texture of Object.values(textures)) {

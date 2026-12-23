@@ -1,3 +1,5 @@
+import { CEL, asked } from '../lighting/cel.js'
+
 // Per-reserve settings of the lighting (docs/lighting.md), merged over the tank's own `lighting`
 // (species.js).
 //
@@ -15,7 +17,9 @@
 //   post         the finish (lighting/framePipeline.js): `contrast` and `saturation`, 1 = untouched;
 //                `bloom` the glow's strength, and how bright the water's surface and solid things
 //                must be to have any
-export const LIGHTING_LOOKS = {
+//   cel          what the cel-shaded look changes in any of these; `settings` holds this reserve's own
+//                values for the settings in lighting/cel.js
+const LOOKS = {
   'open-sea': {
     key: '#e4f2ff',
     sunIntensity: 5,
@@ -42,6 +46,9 @@ export const LIGHTING_LOOKS = {
     shadow: { center: [4, -14, -18], halfSize: 62, intensity: 0.92 },
     occlusion: { radius: 5, strength: 1.5 },
     post: { contrast: 1.08, saturation: 0.78, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
+    // The full band is flat, so the sun that suits slanting faces would burn everything pale. The
+    // exposure lifts the rock and animals; the water stays the colour asked for.
+    cel: { sunIntensity: 9.5, exposure: 1.3 },
   },
   'the-shallows': {
     key: '#fff6e4',
@@ -56,3 +63,37 @@ export const LIGHTING_LOOKS = {
     post: { contrast: 1.06, saturation: 0.8, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
   },
 }
+
+// `over` laid on `base`, group by group; a list replaces the other whole.
+const merge = (base, over) => Object.fromEntries(Object.keys({ ...base, ...over }).map(key => {
+  const value = over[key]
+  if (value === undefined) return [key, base[key]]
+  return [key, value?.constructor === Object && base[key] ? merge(base[key], value) : value]
+}))
+
+// What of a look `?cel=` can set as well, for every reserve at once, under these names. Read as the page
+// loads. Colours are written `0x0b5a6c`.
+const hex = value => `#${Math.round(value).toString(16).padStart(6, '0')}`
+const water = (key, as = value => value) => value => ({ heightFog: { [key]: as(value) } })
+export const LOOK_SETTINGS = {
+  exposure: value => ({ exposure: value }), // 0.7 to 1.6; the water keeps its colours
+  sun: value => ({ sunIntensity: value }), // the sun's strength, 3 to 15
+  sunColour: value => ({ key: hex(value) }),
+  sunLow: water('sunLow', hex), // the sun's colour once it is down at the sea bed
+  floorLight: value => ({ env: { floor: hex(value) } }), // the light the sea bed throws up into the shade
+  density: value => ({ density: value }), // thickness of the water, 0.012 to 0.045
+  waterClear: water('clear'), // WU in front of the lens with hardly any haze, 5 to 45
+  waterLow: water('low', hex), // the water at the sea bed
+  waterMid: water('mid', hex), // half way up
+  waterHigh: water('high', hex), // by the surface
+  waterFrom: water('yLow'), // the height (WU) of the darkest tone, -50 to -10; the surface is at 4.6
+  waterTo: water('yHigh'), // the height of the lightest, 0 to 40
+  waterReach: water('reach'), // WU: less spreads the tones out over the view, more crowds them round the horizon, 15 to 80
+  waterGlow: water('glow'), // how much lighter it is toward the sun, 0 to 0.8
+  seabedLight: water('seabedLight'), // light left on things that are far off or deep down, 0 to 1
+  skyColour: value => ({ water: { sky: hex(value) } }), // the sky through the surface
+}
+const wanted = Object.keys(LOOK_SETTINGS).filter(name => name in asked).map(name => LOOK_SETTINGS[name](asked[name]))
+
+export const LIGHTING_LOOKS = Object.fromEntries(Object.entries(LOOKS)
+  .map(([id, { cel = {}, ...look }]) => [id, CEL ? [cel, ...wanted].reduce(merge, look) : look]))

@@ -1,5 +1,7 @@
 import * as THREE from 'three'
-import { cameraPosition, mix, positionWorld, renderGroup, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { cameraPosition, fwidth, mix, positionWorld, renderGroup, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { cel } from '../lighting/cel.js'
+import { crisp } from '../lighting/celLight.js'
 import { SUN_DIRECTION } from './sun.js'
 
 // Sunlight caustics: the bright, shifting net of light that a rippled surface throws into shallow
@@ -125,25 +127,92 @@ function causticMap() {
  */
 export function sunCaustics(settings, position = positionWorld) {
   if (!settings) return vec3(1)
-  const [depthLow, depthHigh, depthShare] = settings.depth
-  const [fadeStart, fadeEnd] = settings.fade
+  const { tile, drift, contrast, blur } = placeNet(settings, position)
   const map = causticMap()
-
-  // Where this point's sunray came through the surface, in tiles.
-  const slant = vec2(-SUN_DIRECTION.x / SUN_DIRECTION.y, -SUN_DIRECTION.z / SUN_DIRECTION.y)
-  const tile = position.xz.add(slant.mul(position.y)).div(settings.scale).toVar()
-  const drift = CAUSTIC_TIME.mul(settings.speed).toVar()
-
-  const shallow = smoothstep(depthLow, depthHigh, position.y).toVar()
-  const distance = position.distance(cameraPosition).toVar()
-  const near = smoothstep(fadeStart, fadeEnd, distance).oneMinus()
-  const contrast = near.mul(mix(depthShare, 1, shallow)).mul(settings.strength * CONTRAST)
-  // Deep or far off, the light is out of focus.
-  const blur = smoothstep(fadeStart * 0.4, fadeEnd * 0.8, distance).max(shallow.oneMinus().mul(0.55))
-
   const small = texture(map, tile.mul(2.3).add(vec2(0.31, 0.57)).sub(drift.mul(vec2(1.2, 1.9)))).toVar()
   const push = small.a.sub(1).mul(vec2(0.022, -0.017))
   const large = texture(map, tile.add(drift.mul(vec2(0.71, 0.43))).add(push)).toVar()
   const net = mix(large.rgb, large.aaa, blur).mul(mix(small.rgb, small.aaa, blur).mul(0.45).add(0.55))
-  return net.sub(1).mul(contrast).add(1).max(0)
+  return net.sub(1).mul(contrast.mul(CONTRAST)).add(1).max(0)
+}
+
+// Where a point lies on the net, and how strongly and how softly the net shows there.
+function placeNet(settings, position) {
+  const [depthLow, depthHigh, depthShare] = settings.depth
+  const [fadeStart, fadeEnd] = settings.fade
+  // Where this point's sunray came through the surface, in tiles.
+  const slant = vec2(-SUN_DIRECTION.x / SUN_DIRECTION.y, -SUN_DIRECTION.z / SUN_DIRECTION.y)
+  const tile = position.xz.add(slant.mul(position.y)).div(settings.scale).toVar()
+  const drift = CAUSTIC_TIME.mul(settings.speed).toVar()
+  const shallow = smoothstep(depthLow, depthHigh, position.y).toVar()
+  const distance = position.distance(cameraPosition).toVar()
+  const near = smoothstep(fadeStart, fadeEnd, distance).oneMinus()
+  const contrast = near.mul(mix(depthShare, 1, shallow)).mul(settings.strength)
+  // Deep or far off, the light is out of focus.
+  const blur = smoothstep(fadeStart * 0.4, fadeEnd * 0.8, distance).max(shallow.oneMinus().mul(0.55))
+  return { tile, drift, contrast, blur }
+}
+
+// The cel look's caustics (docs/lighting.md): the same settings, drawn as a net of thin flat lines, 1
+// on them and 0 between. The lines run between scattered points, as far from one as from the next, so
+// every cell is closed; a slow wobble bends them and swells and thins them. They stop where a line is
+// finer than a pixel, before they can shimmer. null settings give none.
+export function celCaustics(settings, position = positionWorld) {
+  if (!settings) return null
+  const { tile, drift, contrast } = placeNet(settings, position)
+  const map = lineMap()
+  const wobble = texture(map, tile.mul(1.3).sub(drift.mul(vec2(0.9, 1.3)))).gb.sub(0.5).toVar()
+  const gap = texture(map, tile.add(drift.mul(vec2(0.71, 0.43))).add(wobble.mul(0.11))).r.toVar()
+  const width = cel.causticWidth.mul(wobble.x.mul(1.6).add(1))
+  return crisp(gap, width).oneMinus().mul(contrast).mul(smoothstep(0.05, 0.16, fwidth(gap)).oneMinus())
+}
+
+// The lines' tile: red, how much farther the second nearest point is than the nearest (0 on a line);
+// green and blue, two smooth wobbles.
+const LINE_CELLS = 5
+let lineTexture = null
+
+function lineMap() {
+  if (lineTexture) return lineTexture
+  let seed = 7654321
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647
+    return seed / 2147483647
+  }
+  const points = Array.from({ length: LINE_CELLS ** 2 }, () => [0.12 + rand() * 0.76, 0.12 + rand() * 0.76])
+  const waves = [0, 1].map(() => [[1, 2], [2, -1], [3, 1], [-1, 3]].map(([x, y]) => [x, y, rand() * Math.PI * 2]))
+  const wrap = n => (n + LINE_CELLS) % LINE_CELLS
+  const data = new Uint8Array(TEXTURE_SIZE * TEXTURE_SIZE * 4)
+  for (let j = 0, at = 0; j < TEXTURE_SIZE; j++) {
+    for (let i = 0; i < TEXTURE_SIZE; i++, at += 4) {
+      const x = (i / TEXTURE_SIZE) * LINE_CELLS
+      const y = (j / TEXTURE_SIZE) * LINE_CELLS
+      let first = Infinity
+      let second = Infinity
+      for (let row = Math.floor(y) - 2; row <= Math.floor(y) + 2; row++) {
+        for (let column = Math.floor(x) - 2; column <= Math.floor(x) + 2; column++) {
+          const point = points[wrap(row) * LINE_CELLS + wrap(column)]
+          const distance = Math.hypot(column + point[0] - x, row + point[1] - y)
+          if (distance < first) [first, second] = [distance, first]
+          else if (distance < second) second = distance
+        }
+      }
+      data[at] = Math.round(255 * Math.min(second - first, 1))
+      waves.forEach((set, channel) => {
+        let sum = 0
+        for (const [a, b, phase] of set) sum += Math.sin((Math.PI * 2 * (a * i + b * j)) / TEXTURE_SIZE + phase)
+        data[at + 1 + channel] = Math.round(127.5 + sum * 31)
+      })
+      data[at + 3] = 255
+    }
+  }
+  lineTexture = new THREE.DataTexture(data, TEXTURE_SIZE, TEXTURE_SIZE, THREE.RGBAFormat)
+  lineTexture.name = 'caustic lines'
+  lineTexture.wrapS = lineTexture.wrapT = THREE.RepeatWrapping
+  lineTexture.magFilter = THREE.LinearFilter
+  lineTexture.minFilter = THREE.LinearMipmapLinearFilter
+  lineTexture.generateMipmaps = true
+  lineTexture.anisotropy = 4
+  lineTexture.needsUpdate = true
+  return lineTexture
 }

@@ -1,4 +1,5 @@
 import { LITE_GPU } from '../utils/lightingMode.js'
+import { CEL, cel } from './cel.js'
 
 // How much the frame pipeline does (docs/lighting.md): a list of steps for each kind of graphics
 // card, dearest first. A visit starts on the first, and a governor moves down while frames run long.
@@ -35,14 +36,19 @@ export const QUALITY = {
   ],
 }
 
+// The cel look has no glow, and by default no contact shade, so a step that only drops those would be a
+// wait for nothing. Its contour lines cost little and stay in every step.
+const withoutEmptySteps = steps => steps.filter((step, i) => !i
+  || ['mirrorEvery', 'shadowEvery', 'resolution'].some(key => step[key] !== steps[i - 1][key]))
+
 // `search`: the page's query string.
-export function chooseQuality(search = '', lite = LITE_GPU) {
+export function chooseQuality(search = '', lite = LITE_GPU, plain = CEL && cel.contact.value === 0) {
   const asked = new URLSearchParams(search).get('quality')
   const forced = Object.hasOwn(QUALITY, asked ?? '')
   const tier = forced ? asked : lite ? 'lite' : 'high'
-  const steps = QUALITY[tier]
+  const all = QUALITY[tier]
   // The first step is a luxury if it only redraws more often than the next.
-  return { tier, forced, steps, luxury: steps[0].shadowEvery < steps[1].shadowEvery }
+  return { tier, forced, steps: plain ? withoutEmptySteps(all) : all, luxury: all[0].shadowEvery < all[1].shadowEvery }
 }
 
 // What the step in use allows the scene's other drawings, for whoever makes them (ShadowSun in

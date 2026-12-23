@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import {
-  attribute, cameraPosition, cameraViewMatrix, color, mix, normalMap, normalWorldGeometry, positionWorld, smoothstep, texture, uv, vec2, vec3,
+  sin, attribute, cameraPosition, cameraViewMatrix, color, mix, normalMap, normalWorldGeometry, positionWorld, smoothstep, texture, uv, vec2, vec3,
 } from 'three/tsl'
 import { seededRandom } from '../data/landscapes.js'
+import { CEL, cel } from '../lighting/cel.js'
+import { DrawnNodeMaterial, crisp } from '../lighting/celLight.js'
 
 // The rock and the sand of the tank landscapes. The light on them is all real (the sun with its
 // shadows and caustics, the sky, the occlusion passes); what these add is the relief that light
@@ -149,6 +151,7 @@ const ROCK_MEAN = [0.287, 0.24, 0.115]
  * Sunlit tops, dark undersides and shaded feet are left to the light.
  */
 export function makeRockMaterial(textures, shade = null) {
+  if (CEL) return makeDrawnRock(shade)
   const relief = rockReliefTexture()
   const at = uv()
   const coarse = texture(relief, at.mul(1.7)).toVar()
@@ -180,6 +183,109 @@ export function makeRockMaterial(textures, shade = null) {
   return material
 }
 
+// The cel look's scenery (docs/lighting.md) is painted from the point's place in the world, not from
+// photos: a few flat tones in shapes large enough to read, with edges one pixel wide.
+
+// A slow wander over the world, about -1 to 1, in patches some `size` WU across.
+const wander = (p, size) => sin(p.x.mul(2.9 / size).add(sin(p.z.mul(2.3 / size).add(p.y.mul(1.1 / size))).mul(1.6)))
+  .add(sin(p.z.mul(3.3 / size).add(p.y.mul(2.1 / size)).add(sin(p.x.mul(1.7 / size)).mul(1.9)))).mul(0.5)
+
+// The photo's mean, less olive: sunlit stone reads warm against the water.
+const DRAWN_ROCK = [0.285, 0.205, 0.105]
+
+// Limestone in beds: darker layers of uneven thickness, never quite level, and a warmer tone where
+// turf has settled on what faces up (`shade.warm`).
+function makeDrawnRock(shade) {
+  const p = positionWorld
+  const drift = wander(p, 14).toVar()
+  const beds = sin(p.y.mul(1.05).add(drift.mul(1.5))).add(sin(p.y.mul(0.43).add(drift).add(1.3)).mul(0.8))
+  const dark = crisp(beds, 0.7)
+  const grey = DRAWN_ROCK.reduce((sum, value) => sum + value) / 3
+  let stone = mix(vec3(grey), vec3(...DRAWN_ROCK), cel.rockWarm).max(0).mul(shade?.tone ?? 1).mul(cel.rockTone).mul(mix(vec3(1), vec3(0.94, 1, 1.12).mul(cel.rockBeds), dark))
+  if (shade?.warm) {
+    const top = crisp(normalWorldGeometry.y.add(wander(p, 5).mul(0.12)), 0.55)
+      .mul(crisp(p.y.add(drift.mul(3)), (shade.warm.yLow + shade.warm.yHigh) / 2))
+    stone = stone.mul(mix(vec3(1), vec3(...shade.warm.color), top.mul(cel.rockTurf)))
+  }
+  const material = new DrawnNodeMaterial({ metalness: 0 })
+  material.colorNode = stone
+  return material
+}
+
+// Sand in two tones, the darker one in the hollows, with a few ripples drawn on it up close.
+function makeDrawnFloor(hex, landscape, rimOpacity) {
+  const [sand, rim] = [{}, { transparent: true }].map(settings => new DrawnNodeMaterial(settings))
+  rim.opacityNode = rimOpacity
+  let surface = color(hex).mul(cel.sandTone)
+  if (landscape) {
+    const p = positionWorld
+    const hollow = crisp(attribute('sandGrain', 'float').add(wander(p, 9).mul(0.12)), 0).oneMinus()
+    // Combed across the swell; lines come and go in patches.
+    const across = p.z.mul(0.93).sub(p.x.mul(0.36))
+    const comb = sin(across.mul(6.5).add(wander(p, 7).mul(3.4)))
+    const near = smoothstep(10, 34, p.distance(cameraPosition)).oneMinus()
+    const lines = crisp(comb.add(wander(p.zyx, 6).mul(0.35)), 0.97).mul(near)
+    surface = surface.mul(mix(1, cel.sandHollow, hollow)).mul(mix(1, cel.sandRipple, lines))
+  }
+  for (const material of [sand, rim]) material.colorNode = surface
+  return [sand, rim]
+}
+
+// The kit's rocks with each normal leaning to the average of the faces within a fifth of the rock's
+// size, so bands of light follow the rock's masses and not every chip. Shapes are untouched.
+const BROAD_REACH = 0.2
+const BROAD_SHARE = 0.8
+const broadened = new WeakMap()
+
+export function broadRocks(rocks) {
+  return Object.fromEntries(Object.entries(rocks).map(([name, source]) => {
+    if (!broadened.has(source)) broadened.set(source, broadNormals(source))
+    return [name, broadened.get(source)]
+  }))
+}
+
+function broadNormals(source) {
+  const { position, normal } = source.attributes
+  const index = source.index.array
+  const faces = new Float32Array(index.length * 2)
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
+  for (let t = 0, f = 0; t < index.length; t += 3, f += 6) {
+    a.fromBufferAttribute(position, index[t])
+    b.fromBufferAttribute(position, index[t + 1])
+    c.fromBufferAttribute(position, index[t + 2])
+    faces.set([(a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3], f)
+    b.sub(a).cross(c.sub(a)).toArray(faces, f + 3)
+  }
+  source.computeBoundingSphere()
+  const reach = (source.boundingSphere.radius * 2 * BROAD_REACH) ** 2
+  // Corners shared by several faces come up several times.
+  const done = new Map()
+  const broad = new Float32Array(position.count * 3)
+  for (let i = 0; i < position.count; i += 1) {
+    a.fromBufferAttribute(position, i)
+    const key = `${a.x.toFixed(4)},${a.y.toFixed(4)},${a.z.toFixed(4)}`
+    let sum = done.get(key)
+    if (!sum) {
+      sum = new THREE.Vector3()
+      for (let f = 0; f < faces.length; f += 6) {
+        const d = (faces[f] - a.x) ** 2 + (faces[f + 1] - a.y) ** 2 + (faces[f + 2] - a.z) ** 2
+        if (d >= reach) continue
+        const share = (1 - d / reach) ** 2
+        sum.x += faces[f + 3] * share
+        sum.y += faces[f + 4] * share
+        sum.z += faces[f + 5] * share
+      }
+      done.set(key, sum.normalize())
+    }
+    b.fromBufferAttribute(normal, i).normalize().lerp(sum, BROAD_SHARE).normalize().toArray(broad, i * 3)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', position)
+  geometry.setAttribute('normal', new THREE.BufferAttribute(broad, 3))
+  geometry.setIndex(source.index)
+  return geometry
+}
+
 const FLOOR_FADE = [0.5, 0.94]
 const FLOOR_HALF = 180
 
@@ -191,6 +297,7 @@ export function makeFloorMaterials(hex, landscape = false) {
   const sand = new MeshStandardNodeMaterial(settings)
   const rim = new MeshStandardNodeMaterial({ ...settings, transparent: true })
   rim.opacityNode = smoothstep(...FLOOR_FADE, positionWorld.xz.length().div(FLOOR_HALF)).oneMinus()
+  if (CEL) return makeDrawnFloor(hex, landscape, rim.opacityNode)
   if (!landscape) return [sand, rim]
 
   const relief = sandReliefTexture()

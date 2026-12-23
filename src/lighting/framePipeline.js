@@ -5,11 +5,14 @@ import {
 import BloomNode from 'three/examples/jsm/tsl/display/BloomNode.js'
 import { surfaceShare, waterTransmittance } from '../utils/heightFog.js'
 import { AmbientSplitLighting, ambientLight } from './ambientSplit.js'
+import { CEL, cel } from './cel.js'
 import { finish } from './finish.js'
-import { occlusion } from './occlusion.js'
+import { contactBand, occlusion } from './occlusion.js'
+import { createOutline, outlineSource } from './outline.js'
 
 // How the scene becomes a frame (docs/lighting.md): drawn once, multisampled, as light; then contact
 // shade, glow and the screen's colours, all in one full-screen draw at the end.
+// The cel look (cel.js) has contour lines (outline.js) in place of the shade and glow.
 //
 // Everything the first step (quality.js) asks for is built once, and a lower step only switches parts
 // of it off or down. A look's settings are uniforms too. So neither another step nor another reserve
@@ -33,7 +36,9 @@ class Glow extends BloomNode {
 
 // `most`: the first, dearest step of the list in use.
 export function createFramePipeline(renderer, scene, camera, most) {
-  const { samples, split } = most
+  const { samples } = most
+  // The cel look has no soft light to keep apart: its second buffer is for the contour lines.
+  const split = most.split && !CEL
   const scenePass = pass(scene, camera, { samples, type: HalfFloatType })
   if (split) {
     scenePass.lighting = new AmbientSplitLighting()
@@ -42,6 +47,11 @@ export function createFramePipeline(renderer, scene, camera, most) {
     const outputs = mrt({ output, ambient: vec4(ambientLight.mul(share), output.a) })
     // See-through things cover the soft light behind them as they cover its colour.
     outputs.setBlendMode('ambient', new BlendMode(MaterialBlending))
+    scenePass.setMRT(outputs)
+  }
+  if (CEL) {
+    const outputs = mrt({ output, outline: outlineSource() })
+    outputs.setBlendMode('outline', new BlendMode(MaterialBlending))
     scenePass.setMRT(outputs)
   }
   const light = scenePass.getTextureNode('output')
@@ -68,6 +78,7 @@ export function createFramePipeline(renderer, scene, camera, most) {
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
+  const outline = CEL ? createOutline(scenePass.getTextureNode('outline'), light) : null
   let shade = null
   let glow = null
   let built = false
@@ -75,14 +86,15 @@ export function createFramePipeline(renderer, scene, camera, most) {
   function build() {
     built = true
     let color = light.rgb
-    if (most.occlusion) {
+    if (most.occlusion && (!CEL || cel.contact.value > 0)) {
       shade = occlusion(depth, camera, { radius: uniforms.occlusionRadius })
       color = Fn(() => {
         const lit = light.rgb.toVar()
         If(uniforms.occlusionOn.greaterThan(0), () => {
           const distance = scenePass.getViewZNode().negate().toVar()
           const open = shade.sample(distance).pow(uniforms.occlusionStrength)
-          lit.assign(split
+          if (CEL) lit.mulAssign(contactBand(open, waterTransmittance(distance).g))
+          else lit.assign(split
             ? lit.sub(scenePass.getTextureNode('ambient').rgb.mul(open.oneMinus())).max(0)
             // Shade fades with distance as the water hides everything else.
             : lit.mul(mix(1, open, waterTransmittance(distance).g.mul(UNSPLIT_SHARE))))
@@ -90,12 +102,15 @@ export function createFramePipeline(renderer, scene, camera, most) {
         return lit
       })()
     }
-    if (most.bloom) {
+    if (most.bloom && !CEL) {
       glow = new Glow(glowing(), 1, 0.5, 0)
       glow.setResolutionScale(0.5)
       color = color.add(glow.rgb.mul(uniforms.bloomStrength))
     }
-    pipeline.outputNode = finish(color, uniforms)
+    if (outline) color = outline.draw(color)
+    pipeline.outputNode = finish(color, CEL
+      ? { contrast: uniforms.contrast.add(cel.gradeContrast), saturation: uniforms.saturation.mul(cel.gradeColour) }
+      : uniforms)
     pipeline.needsUpdate = true
   }
 
@@ -112,6 +127,7 @@ export function createFramePipeline(renderer, scene, camera, most) {
 
   // `occlusion` and `post` of a look (data/lightingLooks.js).
   function setLook({ occlusion: contact = {}, post = {} } = {}) {
+    outline?.update(renderer, scene.userData.water)
     uniforms.occlusionRadius.value = contact.radius ?? 4
     uniforms.occlusionStrength.value = contact.strength ?? 1
     // Left out, the glow's last picture is still there, and must count for nothing.

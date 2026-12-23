@@ -10,6 +10,8 @@ import { LITE_GPU } from '../utils/lightingMode'
 import { createSpriteGeometry, spriteCorner, spriteVertex } from '../utils/spriteQuads'
 import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
 import { SUN_IN_WATER, waveSlope } from '../utils/waterWaves'
+import { CEL, cel } from '../lighting/cel.js'
+import { crisp } from '../lighting/celLight.js'
 
 const TIME = uniform(0)
 const TOWARD_SUN = vec3(SUN_IN_WATER.x, SUN_IN_WATER.y, SUN_IN_WATER.z)
@@ -17,10 +19,10 @@ const TOWARD_SUN = vec3(SUN_IN_WATER.x, SUN_IN_WATER.y, SUN_IN_WATER.z)
 // Marine snow fills a box around the camera: what drifts out of one side comes back in at the
 // other, faded, so there is always some about, wherever a followed animal leads.
 const SNOW_BOX = [48, 24, 52]
-const SNOW_COUNT = LITE_GPU ? 300 : 480
+const SNOW_COUNT = CEL ? 110 : LITE_GPU ? 300 : 480
 // A few specks close to the lens, out of focus: large, soft and barely there.
 const NEAR_BOX = [7, 5, 7]
-const NEAR_COUNT = LITE_GPU ? 0 : 26
+const NEAR_COUNT = LITE_GPU || CEL ? 0 : 26
 
 function fraction(value) {
   return value - Math.floor(value)
@@ -83,6 +85,17 @@ function createSnowMaterial(box, blurred) {
     return material
   }
 
+  if (CEL) {
+    // Small flat discs, all alike but for their size, which is also how they come and go.
+    const shown = inside.mul(smoothstep(8, 40, away).oneMinus()).mul(smoothstep(SURFACE_PLANE_Y - 0.6, SURFACE_PLANE_Y, world.y).oneMinus())
+    material.vertexNode = spriteVertex(world, size.mul(float(38).div(max(8, away))).mul(shown.sqrt()))
+    material.colorNode = Fn(() => {
+      const p = varying(spriteCorner)
+      return vec4(vec3(0.48, 0.91, 1), crisp(length(p).negate(), -0.38).mul(cel.snow))
+    })()
+    return material
+  }
+
   material.vertexNode = spriteVertex(world, size.mul(float(36).div(max(8, away))))
   const shown = varying(light.mul(smoothstep(6, 46, away).oneMinus()))
   material.colorNode = Fn(() => {
@@ -106,7 +119,7 @@ function MarineSnow({ count, box, blurred = false }) {
 // facing the camera, each lit where the ripples above focus the sun down onto it, and added up.
 // The pattern belongs to the water, not to the slices, so there is no plane to see edge-on, and
 // animals stand in front of the slices behind them.
-const SLICES = LITE_GPU ? [7, 13, 22, 35] : [5, 8, 12, 17, 24, 33, 45]
+const SLICES = CEL ? [12, 30] : LITE_GPU ? [7, 13, 22, 35] : [5, 8, 12, 17, 24, 33, 45]
 // Shafts are this many times longer than wide along the view's depth, which joins the slices up.
 const SHAFT_STRETCH = 3.2
 
@@ -129,6 +142,8 @@ function createShaftMaterial() {
   material.vertexNode = cameraProjectionMatrix.mul(view)
   const world = varying(cameraWorldMatrix.mul(view).xyz)
   const fade = varying(exp(distance.mul(-0.035)).mul(attribute('aThickness', 'float')))
+  // Looking up or down, the slices cut across the drawn blades and would show them as blobs.
+  const level = varying(smoothstep(0.25, 0.55, cameraWorldMatrix.element(2).y.abs()).oneMinus())
 
   material.colorNode = Fn(() => {
     const below = float(SURFACE_PLANE_Y).sub(world.y).toVar()
@@ -137,7 +152,12 @@ function createShaftMaterial() {
     const p = vec2(entry.x, entry.y.div(SHAFT_STRETCH))
     const broad = waveSlope(p, TIME, { tile: 47, turn: 0.4, rate: 0.17, drift: [0.12, 0.03] })
     const fine = waveSlope(p, TIME, { tile: 15, turn: 1.9, rate: 0.31, drift: [-0.06, 0.04] })
-    const focus = broad.x.mul(0.72).add(fine.x.mul(0.5))
+    const focus = broad.x.mul(0.72).add(fine.x.mul(CEL ? 0.25 : 0.5))
+    if (CEL) {
+      // Flat blades of light, tapering to a point as they go down.
+      const from = smoothstep(0, 4, below).oneMinus().mul(0.8).add(max(below, 0).mul(0.014)).add(0.62)
+      return vec4(vec3(0.05, 0.3, 0.62), crisp(focus, from).mul(smoothstep(12, 34, below).oneMinus()).mul(level).mul(fade).mul(strength).mul(cel.shafts))
+    }
     const shaft = pow(smoothstep(0.1, 2.1, focus), 1.6)
     // They gather a little under the surface and thin out into the deep.
     const reach = smoothstep(0, 5, below).mul(exp(max(below, 0).mul(-0.075)))
@@ -163,7 +183,8 @@ function LightShafts({ shown }) {
   return <mesh ref={mesh} geometry={geometry} material={material} raycast={() => null} frustumCulled={false} renderOrder={1} />
 }
 
-export default function UnderwaterFX({ biome = 'ocean', showGodRays = true }) {
+// The Atlas asks for no shafts by name: its camera is so near the surface that drawn ones fill the view.
+export default function UnderwaterFX({ biome = 'ocean', showGodRays = !CEL }) {
   useFrame(({ clock }) => { TIME.value = clock.getElapsedTime() })
   if (biome !== 'ocean') return null
 

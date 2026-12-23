@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import {
-  Fn, abs, cameraPosition, dot, exp, float, mix, normalWorldGeometry, output, positionWorld, renderGroup,
-  smoothstep, uniform, vec3, vec4,
+  Fn, abs, cameraPosition, clamp, dot, exp, float, floor, fwidth, log, max, min, mix, normalWorldGeometry, output,
+  positionWorld, renderGroup, sin, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
+import { CEL, cel } from '../lighting/cel.js'
 import { SUN_DIRECTION } from './sun.js'
 import { SURFACE_PLANE_Y } from './waterSurfaceGeometry.js'
 
@@ -63,10 +64,74 @@ export const waterColor = /*@__PURE__*/ Fn(([direction, distance]) => {
 
 // What is left of each colour of light after `distance` WU of water (red, green, blue). The first
 // `clear` WU cost little, so what is close stays crisp.
-export const waterTransmittance = /*@__PURE__*/ Fn(([distance]) => {
+export const smoothTransmittance = /*@__PURE__*/ Fn(([distance]) => {
   const depth = density.mul(distance).mul(distance).div(distance.add(clear))
   return exp(loss.mul(depth).negate()).mul(smoothstep(VANISH[0], VANISH[1], distance).oneMinus())
 })
+
+// The cel look (lighting/cel.js) cuts both into flat steps. The tones lie on the same scale of colours,
+// so they stay the ones a look asks for.
+
+// `x` rounded down, each step's edge a ramp `width` wide and never less than a pixel. Where a pixel
+// covers several steps it gives their average, so nothing far off can flicker or line up.
+export const steps = /*@__PURE__*/ Fn(([x, width]) => {
+  const w = max(fwidth(x), width, 1e-4).toVar()
+  const from = floor(x.sub(w.mul(0.5))).toVar()
+  const stair = from.add(clamp(x.add(w.mul(0.5)).sub(from).sub(1).div(w), 0, 1))
+  return mix(stair, x.sub(0.5), smoothstep(0.6, 1, w))
+})
+
+// How light the open water is along `direction`, 0 (the low colour) to 1 (the high one), before it
+// is cut into tones. The edges between tones follow it: they dip on the sun's side, wander a little,
+// and hang still in the world as the camera turns. `share`: how much of the water met on the way to
+// the open water's colour lies in front, 1 for the open water itself.
+export const waterTone = /*@__PURE__*/ Fn(([direction, share]) => {
+  const wander = sin(direction.x.mul(5.3).add(direction.y.mul(9)).add(1.1)).add(sin(direction.z.mul(7.1).sub(direction.y.mul(13)).add(direction.x.mul(3.7))))
+  const along = cameraPosition.y.add(direction.y.mul(reach).mul(share)).add(wander.mul(cel.waterWave)).toVar()
+  const seenAt = cameraPosition.y.greaterThan(SURFACE_PLANE_Y).select(float(SURFACE_PLANE_Y).sub(abs(along.sub(SURFACE_PLANE_Y))), along)
+  const towardSun = dot(direction, vec3(SUN_BELOW.x, SUN_BELOW.y, SUN_BELOW.z)).mul(0.5).add(0.5)
+  return min(heightShare(seenAt).mul(towardSun.mul(towardSun).mul(towardSun).mul(glow).add(1)), 1)
+})
+
+// The colour for such a tone, flat, or flowing into the next as `soft` nears 1. The eye tells dark
+// tones apart more easily, so those lie closer together.
+const DARK_TONES = 0.7
+export const toneColor = /*@__PURE__*/ Fn(([tone, soft]) => {
+  const level = steps(max(tone, 1e-4).pow(DARK_TONES).mul(cel.waterTones), max(soft, cel.waterToneSoft)).div(cel.waterTones.sub(1))
+  const t = mix(cel.waterDeep, 1, clamp(level, 0, 1).pow(1 / DARK_TONES)).toVar()
+  return mix(mix(low, mid, t), mix(mid, high, t), t)
+})
+
+// An animal crosses the haze's edges as it swims, and would flash from one layer to the next, and an edge
+// across a pale fan looks like a cut, so the haze on both is smooth. (`fishLook` is on every fish,
+// `capacity` on a school drawn as one, `wiggle` on the sardines, `isCoral` on corals.)
+const isAlive = ({ userData, material }) => userData.fishLook || userData.capacity || material?.userData?.wiggle || material?.userData?.isCoral
+const smoothHaze = uniform(0).onObjectUpdate(({ object }) => (object && isAlive(object) ? 1 : 0))
+
+// What the haze leaves, the same for all three colours before each takes its own loss. A little left
+// shows more than a little lost, so the far layers lie closer together.
+const FAR_LAYERS = 0.65
+const celTransmittance = /*@__PURE__*/ Fn(([distance]) => {
+  const depth = density.mul(distance).mul(distance).div(distance.add(clear))
+  const clean = exp(depth.negate()).mul(smoothstep(VANISH[0], VANISH[1], distance).oneMinus()).toVar()
+  const p = positionWorld
+  const wander = sin(p.x.mul(0.19).add(sin(p.z.mul(0.13)).mul(1.7))).add(sin(p.z.mul(0.23).add(p.x.mul(0.07)))).mul(0.5)
+  const layer = clean.pow(FAR_LAYERS).oneMinus().mul(cel.hazeSteps).add(wander.mul(cel.hazeWave))
+  const stepped = clamp(steps(layer, cel.hazeSoft).div(cel.hazeSteps.sub(1)), 0, 1).oneMinus().pow(1 / FAR_LAYERS)
+  return exp(loss.mul(log(max(mix(stepped, clean, smoothHaze), 1e-5))))
+})
+
+// The water in front of a thing. Over the sea bed its tones have edges too, as contours of the ground.
+// Over all else they flow into each other, or things would look made of glass, until in the last
+// layer of haze they are the open water's own.
+const celHaze = /*@__PURE__*/ Fn(([direction, distance, left]) => {
+  const lost = left.g.oneMinus().toVar()
+  const share = mix(exp(distance.div(reach).negate()).oneMinus(), 1, smoothstep(0.5, 0.95, lost))
+  const ground = smoothstep(0.6, 0.8, normalWorldGeometry.y).mul(smoothHaze.oneMinus())
+  return toneColor(waterTone(direction, share), max(smoothstep(0.95, 0.999, lost), max(ground, cel.hazeOnThings.mul(smoothHaze.oneMinus()))).oneMinus())
+})
+
+export const waterTransmittance = CEL ? celTransmittance : smoothTransmittance
 
 // The share of a surface's light that reaches the eye, from what the water between leaves (`left`).
 // Less daylight gets down to the sea bed; that shadow gathers with distance, so the foreground keeps
@@ -79,11 +144,14 @@ export const waterFogNode = /*@__PURE__*/ Fn(() => {
   const sight = positionWorld.sub(cameraPosition).toVar()
   const distance = sight.length().max(1e-3).toVar()
   const left = waterTransmittance(distance).toVar()
-  const water = waterColor(sight.div(distance), distance)
+  const water = CEL ? celHaze(sight.div(distance), distance, left) : waterColor(sight.div(distance), distance)
   return vec4(output.rgb.mul(surfaceShare(left)).add(water.mul(left.oneMinus())), output.a)
 })()
 
-export const waterBackgroundNode = /*@__PURE__*/ Fn(() => waterColor(normalWorldGeometry.normalize(), float(1e4)))()
+export const waterBackgroundNode = /*@__PURE__*/ Fn(() => {
+  const direction = normalWorldGeometry.normalize()
+  return CEL ? toneColor(waterTone(direction, 1), 0) : waterColor(direction, float(1e4))
+})()
 
 // The sunlight that gets down to the lit point, for the sun's colorNode.
 export const sunThroughWater = /*@__PURE__*/ Fn(() => mix(vec3(sunLow), vec3(1), heightShare(positionWorld.y)))()

@@ -1,5 +1,6 @@
-import { Lighting, LightsNode } from 'three/webgpu'
+import { Lighting } from 'three/webgpu'
 import { property } from 'three/tsl'
+import { CelLightsNode } from './celLight.js'
 
 // Ambient occlusion should take away the soft light from all round, never the sun's own beam. This
 // catches that soft share of each lit pixel while the material is being shaded, so the scene can be
@@ -9,22 +10,15 @@ import { property } from 'three/tsl'
 // The soft light leaving the surface, before the water. Zero on anything unlit.
 export const ambientLight = property('vec3', 'AmbientLight')
 
-class AmbientSplitLightsNode extends LightsNode {
+class AmbientSplitLightsNode extends CelLightsNode {
   static get type() {
     return 'AmbientSplitLightsNode'
   }
 
-  setup(builder) {
-    const { lightingModel, reflectedLight } = builder.context
-    if (!lightingModel || !builder.renderer.getMRT()?.has('ambient')) return super.setup(builder)
-    const { finish } = lightingModel
-    lightingModel.finish = current => {
-      finish.call(lightingModel, current)
-      ambientLight.assign(reflectedLight.indirectDiffuse.add(reflectedLight.indirectSpecular))
-    }
-    const outgoing = super.setup(builder)
-    lightingModel.finish = finish
-    return outgoing
+  // Called with the lighting model in use, the cel one included.
+  finished({ context: { reflectedLight }, renderer }) {
+    if (!renderer.getMRT()?.has('ambient')) return
+    ambientLight.assign(reflectedLight.indirectDiffuse.add(reflectedLight.indirectSpecular))
   }
 }
 

@@ -6,6 +6,11 @@ import * as THREE from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { BIOMES, SPECIES, WORLD_UNIT_METERS } from '../data/species'
 import { APP_VERSION_SHORT_LABEL } from '../version'
+import { CEL } from '../lighting/cel'
+import { paintCoral } from '../utils/coralPaint'
+import { applyFishSkin, fishFlatness, fishSilver } from '../utils/fishSituationalLight'
+import { flatPicture } from '../utils/flatPicture'
+import { toNodeMaterial } from '../utils/nodeMaterial'
 import { speciesForLifeStage, speciesForSex } from '../utils/speciesLookup'
 import { addSwayAttributes, applyCoralSway, useSwayClock } from '../utils/coralSway'
 import { advanceFoilFlap, createFoilFlapState } from '../utils/foilFlap'
@@ -684,13 +689,14 @@ function nextBurstDelay() {
   return THREE.MathUtils.randFloat(6.5, 10.5)
 }
 
-function prepareAtlasModelScene(sourceScene, alphaTest = null, alphaBlend = false, doubleSided = false) {
+function prepareAtlasModelScene(sourceScene, model) {
+  const { alphaTest = null, alphaBlend = false, doubleSided = false } = model ?? {}
   const scene = clone(sourceScene)
   scene.traverse(object => {
     if (!object.isMesh) return
     const sanitizeMaterial = material => {
       if (!material) return material
-      const nextMaterial = material.clone()
+      const nextMaterial = CEL ? toNodeMaterial(material.clone()) : material.clone()
       // Opaque, but a model can opt into keeping its alpha-blended materials (fins) see-through
       // with `model.alphaBlend` and cutting them at `model.alphaTest`, the same as in the tank.
       const blendsAlpha = alphaBlend && material.transparent
@@ -703,6 +709,12 @@ function prepareAtlasModelScene(sourceScene, alphaTest = null, alphaBlend = fals
       nextMaterial.side = doubleSided ? THREE.DoubleSide : THREE.FrontSide
       // A lattice cut out by its texture's alpha: smoothed at the cut edges, as in the tank.
       nextMaterial.alphaToCoverage = doubleSided && nextMaterial.alphaTest > 0
+      // The cel look paints skins and corals as it does in the tank. What never swims is a coral or a clam.
+      if (CEL && !model?.proceduralAnimation) paintCoral(nextMaterial)
+      else if (CEL) {
+        nextMaterial.map = flatPicture(nextMaterial.map, fishFlatness(model.path))
+        applyFishSkin(nextMaterial, fishSilver(model.path))
+      }
       nextMaterial.needsUpdate = true
       return nextMaterial
     }
@@ -762,15 +774,13 @@ function prepareAtlasSway(scene, sway) {
 function ModelAsset({ species, adultSpecies = species, pose, companion = null }) {
   const modelPath = species?.model?.path
   const gltf = useGLTF(modelPath)
-  const alphaTest = species?.model?.alphaTest ?? null
-  const alphaBlend = species?.model?.alphaBlend === true
-  const doubleSided = species?.model?.doubleSided === true
-  const sway = species?.model?.sway ?? null
+  const model = species?.model
+  const sway = model?.sway ?? null
   const scene = useMemo(() => {
-    const prepared = prepareAtlasModelScene(gltf.scene, alphaTest, alphaBlend, doubleSided)
+    const prepared = prepareAtlasModelScene(gltf.scene, model)
     prepareAtlasSway(prepared, sway)
     return prepared
-  }, [gltf.scene, alphaTest, alphaBlend, doubleSided, sway])
+  }, [gltf.scene, model, sway])
   useSwayClock()
   const proceduralAnimation = species?.model?.proceduralAnimation ?? null
   const proceduralMaterials = useMemo(

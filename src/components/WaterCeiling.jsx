@@ -8,7 +8,9 @@ import {
 } from 'three/tsl'
 import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
 import { SUN_DIRECTION } from '../utils/sun'
-import { waterColor, waterTransmittance } from '../utils/heightFog'
+import { smoothTransmittance, toneColor, waterColor, waterTone, waterTransmittance } from '../utils/heightFog'
+import { CEL, cel } from '../lighting/cel.js'
+import { crisp } from '../lighting/celLight.js'
 import { LITE_GPU } from '../utils/lightingMode'
 import { WAVE_ANISOTROPY, waveLength, waveSlope } from '../utils/waterWaves'
 import { createWaterMirror } from '../utils/waterMirror'
@@ -66,6 +68,56 @@ const skyLight = Fn(([direction, sky, sun, roughness, time]) => {
   const disc = pow(towardSun, float(2600).div(spread)).mul(SUN_DISC).div(spread)
   const glare = pow(towardSun, 90).mul(0.9).add(pow(towardSun, 9).mul(0.22))
   return mix(clear, sky, cover.mul(0.7)).mul(SKY_LIGHT).add(sun.mul(disc.add(glare)))
+})
+
+// The cel look's surface (lighting/cel.js): the same water with a few broad ripples, in flat shapes.
+const CEL_LAYERS = [
+  { tile: 97, turn: 0.35, rate: 0.5, slope: 0.05, drift: [0.21, 0.08] },
+  { tile: 41, turn: 1.52, rate: 0.85, slope: 0.075, drift: [-0.1, 0.17] },
+]
+
+// How far (cosine) the sun's disc and the glare round it reach in the sky.
+const CEL_SUN = [0.985, 0.94]
+
+const celSurface = ({ time, offset, sky, sun }) => Fn(() => {
+  const toSurface = positionWorld.sub(cameraPosition).toVar()
+  const range = length(toSurface).toVar()
+  const view = toSurface.div(range).toVar()
+  const p = positionWorld.xz.add(offset).toVar()
+  const slope = vec2(0).toVar()
+  for (const layer of CEL_LAYERS) {
+    slope.addAssign(waveSlope(p.add(slope.mul(layer.tile * 0.35)), time.mul(cel.rippleSpeed), layer).mul(cel.ripples.mul(layer.slope)))
+  }
+  // Far off they would crowd into thin lines, so the sea calms down toward the horizon.
+  slope.mulAssign(smoothstep(50, 150, range).oneMinus())
+  const n = normalize(vec3(slope.x, -1, slope.y)).toVar()
+
+  // The mirror, the light its ripples catch, and the haze in front of it are all worked out as how
+  // light the water is, and cut into tones only once: the open water's own tones, which it meets at
+  // the horizon without an edge.
+  const bounced = reflect(view, n).toVar()
+  bounced.y.assign(min(bounced.y, -0.02))
+  const caught = smoothstep(-0.12, 0.22, slope.x.mul(SUN_SIDE[0]).add(slope.y.mul(SUN_SIDE[1])))
+  const lit = waterTone(vec3(view.x, max(view.y, 0.6), view.z).normalize(), 1)
+  const tone = mix(waterTone(bounced.normalize(), 1), lit, caught.mul(cel.surfaceLight).add(cel.surfaceBase))
+  const behind = waterTone(view, 1).toVar()
+  const colour = toneColor(mix(behind, tone, smoothTransmittance(range).g), 0).toVar()
+
+  // The window: open sky where light can still get out, with a rim one shade down.
+  const cosWater = clamp(dot(view.negate(), n), 0, 1).toVar()
+  const sinAir2 = cosWater.mul(cosWater).oneMinus().mul(1.333 * 1.333).toVar()
+  const cosAir = sqrt(max(sinAir2.oneMinus(), 0.004)).toVar()
+  const out = normalize(view.mul(1.333).add(n.mul(cosWater.mul(1.333).sub(cosAir)))).toVar()
+  const towardSun = dot(out, vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z)).toVar()
+  const window = mix(sky.mul(vec3(0.5, 0.72, 0.9)), sky, crisp(sinAir2.negate(), -0.8)).toVar()
+  window.assign(mix(window, sky.mul(vec3(0.42, 0.68, 0.92)), crisp(out.y, 0.72)))
+  window.assign(mix(window, sun.mul(1.3), crisp(towardSun, CEL_SUN[1])))
+  window.assign(mix(window, sun.mul(4), crisp(towardSun, CEL_SUN[0])))
+  // One haze for the whole window, as thick as at its rim, so it stays flat.
+  const rim = positionWorld.y.sub(cameraPosition.y).abs().mul(1.51)
+  const seen = mix(toneColor(behind, 0), window.mul(cel.windowLight), smoothTransmittance(max(range, rim)))
+  colour.assign(mix(colour, seen, crisp(sinAir2.negate(), -1)))
+  return vec4(colour, 1)
 })
 
 function createCeilingMaterial({ seed, water, mirror }) {
@@ -140,7 +192,7 @@ function createCeilingMaterial({ seed, water, mirror }) {
 
   const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false })
   material.name = 'water ceiling'
-  material.colorNode = surface()
+  material.colorNode = CEL ? celSurface({ time, offset, sky, sun })() : surface()
   return { material, time }
 }
 
@@ -151,7 +203,7 @@ export default function WaterCeiling({ seed = 0, water = OCEAN_WATER, reflection
   const scene = useThree(state => state.scene)
   const gl = useThree(state => state.gl)
   const mesh = useRef(null)
-  const mirror = useMemo(() => (reflections && !LITE_GPU ? createWaterMirror(SURFACE_PLANE_Y) : null), [reflections])
+  const mirror = useMemo(() => (reflections && !LITE_GPU && !CEL ? createWaterMirror(SURFACE_PLANE_Y) : null), [reflections])
   useEffect(() => () => mirror?.dispose(), [mirror])
   const ceiling = useMemo(() => createCeilingMaterial({ seed, water, mirror }), [seed, water, mirror])
   useEffect(() => () => ceiling.material.dispose(), [ceiling])

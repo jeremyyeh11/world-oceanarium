@@ -3,8 +3,10 @@ import {
   Fn, Loop, abs, dot, float, floor, fract, materialColor, materialOpacity, max, mix, normalView, output,
   positionGeometry, positionViewDirection, pow, uniform, vec3, vec4,
 } from 'three/tsl'
+import { CEL } from '../lighting/cel.js'
 import { createFishMotion } from '../utils/fishMotionNodes.js'
-import { applyFishSkin, fishSilver } from '../utils/fishSituationalLight.js'
+import { applyFishSkin, fishFlatness, fishSilver } from '../utils/fishSituationalLight.js'
+import { flatPicture } from '../utils/flatPicture.js'
 import { installLodDebug } from '../utils/lodDebug.js'
 import { toNodeMaterial } from '../utils/nodeMaterial.js'
 import { SARDINE_MATERIAL_ROUGHNESS } from '../utils/sardineMaterials.js'
@@ -68,8 +70,9 @@ const fbm = Fn(([point]) => {
 function variedColor({ noise: strength = 0.2, noiseScale = 3 }, noiseOffset, adjust) {
   return Fn(() => {
     const base = materialColor.toVar()
-    // The three octaves' weights sum to 0.875: keep the multiplier centred on 1.
-    const mottle = fbm(positionGeometry.mul(noiseScale).add(noiseOffset)).mul(2 / 0.875).sub(1).mul(strength).add(1)
+    // The three octaves' weights sum to 0.875: keep the multiplier centred on 1. The cel look's flat
+    // tones would break up on it, so there a fish differs from its neighbour as a whole.
+    const mottle = CEL ? float(1) : fbm(positionGeometry.mul(noiseScale).add(noiseOffset)).mul(2 / 0.875).sub(1).mul(strength).add(1)
     const colour = base.rgb.mul(mottle).toVar()
     const luma = dot(colour, vec3(0.2126, 0.7152, 0.0722))
     colour.assign(max(vec3(0), mix(vec3(luma), colour, adjust.y)))
@@ -82,6 +85,7 @@ function variedColor({ noise: strength = 0.2, noiseScale = 3 }, noiseOffset, adj
 // instance attributes.
 function buildMaterial(source, spec, { faded = false, batchPosition = null } = {}) {
   const material = toNodeMaterial(source)
+  if (CEL && material.map) material.map = flatPicture(material.map, spec.flatness)
   // Every fish renders opaque. A model can opt into keeping its alpha-blended materials (the
   // emperor angelfish's fins) see-through with `model.alphaBlend`, and into cutting them at
   // `model.alphaTest` (with blending, that only drops the fully clear texels).
@@ -112,8 +116,8 @@ function buildMaterial(source, spec, { faded = false, batchPosition = null } = {
 function entryFor(source, spec) {
   let variants = library.get(source)
   if (!variants) library.set(source, variants = new Map())
-  const { motion, blends, alphaTest, variation, silver, rim, lodLevel } = spec
-  const key = JSON.stringify([motion?.key ?? null, blends, alphaTest, variation && [variation.noise, variation.noiseScale], silver, rim, lodLevel])
+  const { motion, blends, alphaTest, variation, silver, flatness, rim, lodLevel } = spec
+  const key = JSON.stringify([motion?.key ?? null, blends, alphaTest, variation && [variation.noise, variation.noiseScale], silver, flatness, rim, lodLevel])
   let entry = variants.get(key)
   if (!entry) variants.set(key, entry = { source, key, spec, opaque: buildMaterial(source, spec), faded: null, batched: null, users: 0, parked: null })
   return entry
@@ -173,6 +177,7 @@ export function dressFish(root, model, { rim = null, lodLevel = null, noiseOffse
   const look = { opacity: 1, noiseOffset: noiseOffset ?? new THREE.Vector3(), adjust: adjust ?? new THREE.Vector3(1, 1, 0) }
   const config = model?.proceduralAnimation ?? null
   const silver = fishSilver(model?.path)
+  const flatness = fishFlatness(model?.path)
   const dressed = []
   let motionValues = null
   root.traverse(mesh => {
@@ -190,6 +195,7 @@ export function dressFish(root, model, { rim = null, lodLevel = null, noiseOffse
         alphaTest: model?.alphaTest ?? null,
         variation: model?.surfaceVariation ?? null,
         silver,
+        flatness,
         rim,
         lodLevel,
       })

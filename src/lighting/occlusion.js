@@ -1,8 +1,9 @@
 import { HalfFloatType, NearestFilter, NodeMaterial, NodeUpdateType, QuadMesh, RendererUtils, RenderTarget, RGFormat, Node, Vector2 } from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, acos, clamp, context, cos, cross, dot, float, getViewPosition, int, ivec2, max, min, mix, normalize,
-  passTexture, screenCoordinate, sign, sin, sqrt, texture, textureSize, uniform, uv, vec2, vec3, vec4,
+  Fn, If, Loop, abs, acos, clamp, context, cos, cross, dot, float, fwidth, getViewPosition, int, ivec2, max, min, mix, normalize,
+  passTexture, screenCoordinate, sign, sin, smoothstep, sqrt, texture, textureSize, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
+import { cel } from './cel.js'
 
 // Ambient occlusion from the scene's depth: how much of the open water around a point its
 // neighbours hide (ground-truth AO, Jimenez 2016: for each slice through the view direction, the
@@ -238,3 +239,12 @@ class OcclusionNode extends Node {
 }
 
 export const occlusion = (depthNode, camera, options) => new OcclusionNode(depthNode, camera, options)
+
+// The cel look's contact shade: one flat tone with a clean edge, in the colour of deep water. `left`:
+// what the water on the way there leaves of it.
+const CONTACT_TINT = [0.42, 0.55, 0.72]
+export const contactBand = (open, left) => {
+  const edge = fwidth(open).max(0.01)
+  const inside = smoothstep(cel.contactAt.sub(edge), cel.contactAt.add(edge), open).oneMinus()
+  return mix(vec3(1), vec3(...CONTACT_TINT), inside.mul(left).mul(cel.contact))
+}

@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { Fn, attribute, cameraPosition, dot, float, length, max, modelViewMatrix, modelWorldMatrix, normalize, pow, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, attribute, cameraPosition, dot, float, fwidth, length, max, modelViewMatrix, modelWorldMatrix, normalize, pow, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { createSpriteGeometry, spriteCorner, spriteVertex } from '../utils/spriteQuads'
 import { SUN_IN_WATER } from '../utils/waterWaves'
+import { CEL, cel } from '../lighting/cel.js'
+import { crisp } from '../lighting/celLight.js'
 
 const BUBBLE_COUNT = 24
 const SPREAD_X = 18
@@ -30,6 +32,14 @@ function createBubbleMaterial({ depthTest, opacityScale, sizeScale }) {
   material.colorNode = Fn(() => {
     const uv = varying(spriteCorner).toVar()
     const dist = length(uv).toVar()
+    if (CEL) {
+      // A drawn bubble: a thin ring and one round highlight.
+      // One too small to show its ring is a plain disc.
+      const tiny = smoothstep(0.05, 0.1, fwidth(dist))
+      const ring = crisp(dist.negate(), -0.44).mul(max(crisp(dist, 0.33), tiny))
+      const dot = crisp(length(uv.sub(vec2(-0.13, 0.13))).negate(), -0.09)
+      return vec4(vec3(0.5, 0.86, 1), max(ring.mul(0.6), dot.mul(tiny.oneMinus())).mul(light.min(1)).mul(cel.bubbles).mul(opacityScale))
+    }
     dist.greaterThan(0.5).discard()
     const shell = smoothstep(0.34, 0.5, dist).oneMinus()
     const rim = smoothstep(0.34, 0.48, dist).mul(0.45).mul(smoothstep(0.47, 0.5, dist).oneMinus())

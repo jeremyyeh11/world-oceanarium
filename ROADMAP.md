@@ -15,12 +15,14 @@ Status labels:
 
 ### Lighting redesign
 
-Status: `Current in development` — `v0.53.0-dev_2`, branch `feat/webgpu-renderer` ·
+Status: `Current in development` — `v0.53.0-dev_3`, branch `feat/cel-shading` ·
 [Contract](docs/lighting.md). Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign
 on the old renderer, which was never released.
 
 - [x] Sun shadows, ambient occlusion, water surface and per-reserve looks in all three reserves.
 - [x] Move every 3D view to `WebGPURenderer` with TSL shaders and a WebGL 2 fallback, and remove the classic look.
+- [x] Cel look: soft bands of light over calmed textures, with one strength dial (Jeremy: the first, flat version was "way too strong").
+- [ ] Jeremy's choice of the cel strength; 0.5 now.
 - [ ] Jeremy review of each reserve on a desktop and on a phone.
 - [ ] Measure frame rate on a physical phone.
 

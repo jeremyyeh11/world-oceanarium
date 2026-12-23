@@ -4,7 +4,7 @@ import {
   sin, attribute, cameraPosition, cameraViewMatrix, color, mix, normalMap, normalWorldGeometry, positionWorld, smoothstep, texture, uv, vec2, vec3,
 } from 'three/tsl'
 import { seededRandom } from '../data/landscapes.js'
-import { CEL, cel } from '../lighting/cel.js'
+import { CEL, cel, gentle } from '../lighting/cel.js'
 import { DrawnNodeMaterial, crisp } from '../lighting/celLight.js'
 
 // The rock and the sand of the tank landscapes. The light on them is all real (the sun with its
@@ -151,7 +151,6 @@ const ROCK_MEAN = [0.287, 0.24, 0.115]
  * Sunlit tops, dark undersides and shaded feet are left to the light.
  */
 export function makeRockMaterial(textures, shade = null) {
-  if (CEL) return makeDrawnRock(shade)
   const relief = rockReliefTexture()
   const at = uv()
   const coarse = texture(relief, at.mul(1.7)).toVar()
@@ -164,8 +163,6 @@ export function makeRockMaterial(textures, shade = null) {
   const speckle = texture(textures.color, vec2(at.y.mul(3.9).add(at.x.mul(1.3)), at.x.mul(3.9).sub(at.y.mul(1.3)))).rgb.div(mean)
 
   const slope = slopeOf(coarse).mul(0.16).add(slopeOf(fine).mul(0.24))
-  const material = new MeshStandardNodeMaterial({ metalness: 0, envMapIntensity: 0.35 })
-  material.normalNode = normalMap(vec3(slope.mul(-0.5).add(0.5), 1))
 
   // Light hardly gets into a pit.
   const open = mix(1.12, 0.55, coarse.a).mul(mix(1.08, 0.68, fine.a)).toVar()
@@ -177,56 +174,58 @@ export function makeRockMaterial(textures, shade = null) {
       .mul(smoothstep(warm.yLow, warm.yHigh, positionWorld.y)).mul(warm.strength)
     surface = surface.mul(mix(vec3(1), vec3(...warm.color), settled))
   }
-  material.colorNode = surface
+  const material = CEL ? makeDrawnRock(surface, slope, shade) : new MeshStandardNodeMaterial({ metalness: 0, envMapIntensity: 0.35 })
+  if (!CEL) {
+    material.normalNode = reliefNormal(slope)
+    material.colorNode = surface
+  }
   // Wet rock: smooth enough for the sun to glint off its small faces, dull in its pits.
   material.roughnessNode = texture(textures.roughness, at).g.mul(0.95).add(coarse.a.mul(0.25)).clamp(0.45, 1)
   return material
 }
 
-// The cel look's scenery (docs/lighting.md) is painted from the point's place in the world, not from
-// photos: a few flat tones in shapes large enough to read, with edges one pixel wide.
+const reliefNormal = slope => normalMap(vec3(slope.mul(-0.5).add(0.5), 1))
+
+// The cel look's scenery (docs/lighting.md) is painted from the point's place in the world: a few tones in
+// shapes large enough to read. The weaker the look, the more of the photos and the relief shows through.
 
 // A slow wander over the world, about -1 to 1, in patches some `size` WU across.
 const wander = (p, size) => sin(p.x.mul(2.9 / size).add(sin(p.z.mul(2.3 / size).add(p.y.mul(1.1 / size))).mul(1.6)))
   .add(sin(p.z.mul(3.3 / size).add(p.y.mul(2.1 / size)).add(sin(p.x.mul(1.7 / size)).mul(1.9)))).mul(0.5)
 
 // The photo's mean, less olive: sunlit stone reads warm against the water.
-const DRAWN_ROCK = [0.295, 0.213, 0.115]
+const DRAWN_ROCK = [0.285, 0.226, 0.118]
 
-// Limestone in beds: darker, cooler layers of uneven thickness, never quite level, and tops a tone
-// lighter than the walls.
-function makeDrawnRock(shade) {
+// Limestone in beds: darker layers of uneven thickness, never quite level, and tops a tone lighter than the
+// walls. `photo`, `slope`: the smooth look's colour and relief.
+function makeDrawnRock(photo, slope, shade) {
   const p = positionWorld
   const drift = wander(p, 26).toVar()
   const beds = sin(p.y.mul(1.9).add(drift.mul(1.4))).add(sin(p.y.mul(0.77).add(drift).add(1.3)).mul(0.8))
-  const dark = crisp(beds, 0.4)
-  const wall = crisp(normalWorldGeometry.y, 0.6).oneMinus()
+  const dark = crisp(beds, 0.4, gentle.mul(1.5))
+  const wall = crisp(normalWorldGeometry.y, 0.6, gentle).oneMinus()
   const grey = DRAWN_ROCK.reduce((sum, value) => sum + value) / 3
   const material = new DrawnNodeMaterial({ metalness: 0 })
-  material.colorNode = mix(vec3(grey), vec3(...DRAWN_ROCK), cel.rockWarm).max(0).mul(shade?.tone ?? 1).mul(cel.rockTone)
+  const paint = mix(vec3(grey), vec3(...DRAWN_ROCK), cel.rockWarm).max(0).mul(shade?.tone ?? 1).mul(cel.rockTone)
     .mul(mix(1, cel.rockBeds, dark)).mul(mix(1, cel.rockWall, wall))
+  material.normalNode = reliefNormal(slope.mul(gentle))
+  material.colorNode = mix(paint, photo, gentle)
   material.standsAtNode = attribute('standsAt', 'vec3')
   return material
 }
 
 // Sand in two tones, the darker one in the hollows.
-function makeDrawnFloor(hex, landscape, rimOpacity) {
-  const [sand, rim] = [{}, { transparent: true }].map(settings => new DrawnNodeMaterial(settings))
-  rim.opacityNode = rimOpacity
-  let surface = color(hex).mul(cel.sandTone)
-  if (landscape) {
-    const p = positionWorld
-    const hollow = crisp(attribute('sandGrain', 'float').add(wander(p, 9).mul(0.12)), 0).oneMinus()
-    surface = surface.mul(mix(1, cel.sandHollow, hollow))
-  }
-  for (const material of [sand, rim]) material.colorNode = surface
-  return [sand, rim]
+function drawnSand(hex, landscape) {
+  const surface = color(hex).mul(mix(1, cel.sandTone, cel.strength))
+  if (!landscape) return surface
+  const hollow = crisp(attribute('sandGrain', 'float').add(wander(positionWorld, 9).mul(0.12)), 0, gentle).oneMinus()
+  return surface.mul(mix(1, cel.sandHollow, hollow.mul(cel.strength)))
 }
 
 // The kit's rocks with each normal leaning to the average of the faces within a fifth of the rock's
 // size, so bands of light follow the rock's masses and not every chip. Shapes are untouched.
 const BROAD_REACH = 0.2
-const BROAD_SHARE = 0.8
+const BROAD_SHARE = 0.8 * cel.strength.value
 const broadened = new WeakMap()
 
 export function broadRocks(rocks) {
@@ -286,11 +285,16 @@ const FLOOR_HALF = 180
 // be left out of the occlusion passes. `landscape` sand is rippled and carries `sandGrain`.
 export function makeFloorMaterials(hex, landscape = false) {
   const settings = { color: hex, roughness: 0.92, envMapIntensity: 0.28 }
-  const sand = new MeshStandardNodeMaterial(settings)
-  const rim = new MeshStandardNodeMaterial({ ...settings, transparent: true })
+  const Material = CEL ? DrawnNodeMaterial : MeshStandardNodeMaterial
+  const sand = new Material(settings)
+  const rim = new Material({ ...settings, transparent: true })
   rim.opacityNode = smoothstep(...FLOOR_FADE, positionWorld.xz.length().div(FLOOR_HALF)).oneMinus()
-  if (CEL) return makeDrawnFloor(hex, landscape, rim.opacityNode)
-  if (!landscape) return [sand, rim]
+  const materials = [sand, rim]
+  const drawn = CEL ? drawnSand(hex, landscape) : null
+  if (!landscape) {
+    if (CEL) for (const material of materials) material.colorNode = drawn
+    return materials
+  }
 
   const relief = sandReliefTexture()
   const ground = positionWorld.xz
@@ -301,18 +305,19 @@ export function makeFloorMaterials(hex, landscape = false) {
   const distance = positionWorld.distance(cameraPosition)
   const slope = slopeOf(ripples).mul(0.42).add(slopeOf(grains).yx.mul(0.1)).mul(smoothstep(15, 70, distance).oneMinus().mul(0.85).add(0.15))
   const turned = vec2(slope.x.mul(0.93).sub(slope.y.mul(0.36)), slope.x.mul(0.36).add(slope.y.mul(0.93)))
-  const up = normalWorldGeometry.sub(vec3(turned.x, 0, turned.y)).normalize()
+  const tilt = CEL ? turned.mul(gentle) : turned
+  const up = normalWorldGeometry.sub(vec3(tilt.x, 0, tilt.y)).normalize()
   // Coarse dark grains gather in the troughs; the dunes' own hollows hold a little more silt.
   const hollow = smoothstep(-1, 1, attribute('sandGrain', 'float'))
-  const surface = color(hex)
-    .mul(mix(0.8, 1.06, hollow))
+  const detail = mix(0.8, 1.06, hollow)
     .mul(mix(0.84, 1.06, smoothstep(0.1, 0.7, ripples.b)))
     .mul(mix(0.86, 1.14, grains.a))
-  for (const material of [sand, rim]) {
+  const surface = CEL ? drawn.mul(mix(detail, 1, cel.strength)) : color(hex).mul(detail)
+  for (const material of materials) {
     material.normalNode = cameraViewMatrix.transformDirection(up)
     material.colorNode = surface
   }
-  return [sand, rim]
+  return materials
 }
 
 // The sea bed: a 360 WU square, flat or following heightAt(x, z), its triangles in two groups for

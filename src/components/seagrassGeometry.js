@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { attribute, color, mix, normalLocal, positionGeometry, positionLocal, sin, texture, transformNormalToView, vec2, vec3 } from 'three/tsl'
 import { sandHeight, seededRandom } from '../data/landscapes.js'
-import { CEL } from '../lighting/cel.js'
+import { CEL, cel, gentle } from '../lighting/cel.js'
 import { DrawnNodeMaterial, crisp } from '../lighting/celLight.js'
 
 // Scenery only: thin ribbon leaves, not a stocked species or a solid fish obstacle.
@@ -11,9 +11,11 @@ const SEGMENTS = 6
 const NOISE_SIZE = 64
 const PALETTE = ['#657b2d', '#778b35', '#526b28', '#879342', '#6b8238']
 // The cel look draws the meadow in clumps of one tone, near those of the sand and the water, with fewer and
-// broader leaves that fan out from their root.
-const CLUMPS = ['#557f58', '#6d935f']
-const DRAWN = { leaves: 4, width: 2.6, fan: 0.38 }
+// broader leaves that fan out from their root. The weaker the look, the more each leaf has its own green,
+// darker at the root and lighter toward the tip, and the slimmer and straighter it is.
+const CLUMPS = ['#4d7446', '#688a4c']
+const { value: strength } = cel.strength
+const DRAWN = { more: 4 * (1 - strength), width: 1 + 1.6 * strength ** 3, fan: 0.38 * strength ** 2 }
 
 function noiseTexture(seed) {
   const random = seededRandom(seed)
@@ -68,11 +70,12 @@ function drawnGrass() {
   material.userData.isGrass = true
   const root = attribute('aLeaf', 'vec4')
   const clump = sin(root.x.mul(0.55).add(sin(root.z.mul(0.4)).mul(1.5))).add(sin(root.z.mul(0.7).add(root.x.mul(0.25))))
-  material.colorNode = mix(...CLUMPS.map(hex => color(hex)), crisp(clump.toVarying(), 0))
-  // Lit as the bed it stands on, each leaf whole: a shadow falls on it where its root is, and its
-  // neighbours throw none on it.
-  material.normalNode = transformNormalToView(vec3(0, 1, 0)).toVarying().normalize()
-  material.receivedShadowPositionNode = root.xyz.add(vec3(0, root.w.add(1), 0)).toVarying()
+  material.colorNode = mix(attribute('aGreen', 'vec3'), mix(...CLUMPS.map(hex => color(hex)), crisp(clump.toVarying(), 0, gentle)), cel.strength.pow(2))
+    .mul(mix(attribute('color', 'vec3').x, 1, cel.strength.pow(3)))
+  // Lit mostly as the bed it stands on. A shadow creeps along the leaf as it passes, from a little above it,
+  // so its neighbours throw none on it.
+  material.normalNode = transformNormalToView(mix(normalLocal, vec3(0, 1, 0), mix(0.68, 1, cel.strength.pow(3)))).toVarying().normalize()
+  material.receivedShadowPositionNode = root.xyz.add(vec3(0, root.w.mul(positionGeometry.y).add(1), 0)).toVarying()
   return material
 }
 
@@ -94,12 +97,12 @@ function grassMaterial(config, noise, time) {
   const bend = flow.mul(leaf.w).mul(flex).mul(config.bend)
   const dip = flow.length().mul(leaf.w).mul(flex).mul(height).mul(config.bend * 0.12)
   material.positionNode = positionLocal.add(vec3(bend.x, dip.negate(), bend.y))
+  // Light through the thin leaf, none down among the roots.
+  material.emissiveNode = color('#34451b').mul(CEL ? height.mul(0.2).mul(gentle) : height.mul(0.2))
   if (CEL) return material
   // A meadow is lit as a whole, not blade by blade: leaves shade mostly like the bed they stand on,
   // the same on both faces, with enough of their own turn left to tell them apart.
   material.normalNode = transformNormalToView(mix(normalLocal, vec3(0, 1, 0), 0.68)).toVarying().normalize()
-  // Light through the thin leaf, none down among the roots.
-  material.emissiveNode = color('#34451b').mul(height.mul(0.2))
   return material
 }
 
@@ -141,7 +144,7 @@ export function createSeagrass(landscape, rocks, time) {
         if (!chunks.has(key)) chunks.set(key, [])
         const leaves = chunks.get(key)
         const shootHeight = THREE.MathUtils.lerp(...config.height, random())
-        const count = CEL ? DRAWN.leaves : 4 + Math.floor(random() * 4)
+        const count = 4 + Math.floor(random() * (CEL ? DRAWN.more : 4))
         for (let leaf = 0; leaf < count; leaf++) {
           const lx = x + (random() - 0.5) * 0.28
           const lz = z + (random() - 0.5) * 0.28
@@ -166,6 +169,7 @@ export function createSeagrass(landscape, rocks, time) {
     const roots = new Float32Array(leaves.length * 4)
     leaves.forEach((leaf, i) => roots.set([leaf.x, leaf.y, leaf.z, leaf.height], i * 4))
     chunk.setAttribute('aLeaf', new THREE.InstancedBufferAttribute(roots, 4))
+    if (CEL) chunk.setAttribute('aGreen', new THREE.InstancedBufferAttribute(new Float32Array(leaves.flatMap(leaf => color.set(leaf.color).toArray())), 3))
     const mesh = new THREE.InstancedMesh(chunk, material, leaves.length)
     mesh.name = `seagrass:${key}`
     for (let i = 0; i < leaves.length; i++) {

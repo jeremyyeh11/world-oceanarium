@@ -15,7 +15,7 @@ import {
   diffuseColor, dot, float, materialColor, materialMetalness, materialRoughness, max, min, mix, normalWorldGeometry,
   positionView, smoothstep, texture, uniform, vec3, vec4,
 } from 'three/tsl'
-import { CEL, cel } from '../lighting/cel.js'
+import { CEL, cel, gentle } from '../lighting/cel.js'
 import { crisp, fewTones, levels } from '../lighting/celLight.js'
 import { flatPicture } from './flatPicture.js'
 
@@ -43,7 +43,7 @@ export function fishSilver(modelPath) {
 }
 
 // How the cel look paints a species' picture, by a piece of its model path (`reach`, `marks`, `range`,
-// `weights`, `paint`, `even`, `size`: utils/flatPicture.js). Unlisted, fine spots and lines stay, in the
+// `weights`, `paint`, `even`, `detail`: utils/flatPicture.js). Unlisted, fine spots and lines stay, in the
 // photo's own colours: a small reef fish is known by them. Animals of a few plain colours have them given
 // here, so no light or shine of the photo is left in.
 //   colours     its flat tones from dark to light, which share out `range` evenly. A single one is all
@@ -119,7 +119,8 @@ const SKIN_BY_MODEL = {
   },
   '/isurus-oxyrinchus/': {
     range: [255, 256], colours: ['#2a4166', '#bcc9d1'],
-    paint: [[1, '93.8,42.8 88.9,41.9 80.9,40.9 67.2,41.4 53.5,43.7 37.9,46.5 19.5,49.8 19.5,54 37.1,62.8 58.6,62.8 63.7,52.6 75.4,51.6 82,56.7 93.8,50.2']],
+    parts: { images: { colours: ['#bcc9d1'] } }, // the teeth
+    paint: [[1, '93.8,42.8 88.9,41.9 80.9,40.9 67.2,41.4 53.5,43.7 37.9,46.5 19.5,49.8 19.5,54 37.1,62.8 58.6,62.8 62,54.8 66.6,54.1 75.4,52.2 82,56.7 93.8,50.2']],
   },
   '/thunnus-albacares/': {
     reach: 16, marks: 1000, range: [55, 80], colours: ['#1f3654', '#8c9d9b'], yellow: '#c99b1f',
@@ -137,7 +138,7 @@ const SKIN_BY_MODEL = {
     reach: 24, marks: 1000, range: [30, 110], colours: ['#566b7e', '#8f9fa9'],
     parts: { eyes: { colours: ['#141b22'] } },
   },
-  '/rhincodon-typus/': { size: 1024, reach: 2, marks: 10, range: [40, 130], colours: ['#1c304a', '#cfdce2'] },
+  '/rhincodon-typus/': { detail: 2, reach: 2, marks: 10, range: [40, 130], colours: ['#1c304a', '#cfdce2'] },
   '/mobula-birostris/': {
     reach: 7, marks: 40, range: [120, 190], colours: ['#262c33', '#dfe5e6'],
     parts: { bottom: { range: [60, 90], colours: ['#262c33', '#96a5a6'] } },
@@ -178,26 +179,24 @@ const FAR_BLUR = 2.5
 // Nearer, a stripe finer than two pixels gives way too, or it would sparkle as the fish moves.
 const NEAR_BLUR = 1
 
-// The picture of an animal in flat tones, for a material's `colorNode`; its own colour in the smooth look.
-// `worn`: the geometries that wear it.
+// The picture of an animal, mixed with the same in flat tones by `cel.strength`, for a material's `colorNode`;
+// its own colour in the smooth look. `worn`: the geometries that wear it.
 export function skinColour(material, modelPath, worn) {
   if (!CEL || !material.map) return materialColor
   const { colours, yellow, ...skin } = skinOf(modelPath, material.name)
   const tones = colours?.map(colour => uniform(new THREE.Color(colour)))
-  if (tones?.length === 1) {
-    material.map = null
-    return vec4(tones[0].mul(cel.animalTone), 1)
-  }
-  material.map = flatPicture(material.map, { ...skin, yellow }, worn)
-  const picture = texture(material.map).bias(mix(NEAR_BLUR, FAR_BLUR, smoothstep(...FAR, positionView.length()))).toVar()
+  const mixed = colour => vec4(mix(materialColor.rgb, colour.mul(cel.animalTone), cel.strength), materialColor.a)
+  if (tones?.length === 1) return mixed(tones[0])
+  const picture = texture(flatPicture(material.map, { ...skin, yellow }, worn))
+    .bias(mix(NEAR_BLUR, FAR_BLUR, smoothstep(...FAR, positionView.length()))).toVar()
   let colour
   if (tones) {
     const last = tones.length - 1
     const level = levels(picture.r, float(last)).mul(last).toVar()
     colour = tones.reduce((below, tone, i) => mix(below, tone, level.sub(i - 1).clamp()))
-    if (yellow) colour = mix(colour, uniform(new THREE.Color(yellow)), crisp(picture.g, 0.5))
+    if (yellow) colour = mix(colour, uniform(new THREE.Color(yellow)), crisp(picture.g, 0.5, gentle))
   } else colour = fewTones(picture.rgb, cel.tones)
-  return vec4(colour.mul(cel.animalTone), picture.a)
+  return mixed(colour)
 }
 
 // Silver is where the texture is pale and nearly grey: not the dark back, nor coloured bars.
@@ -208,12 +207,9 @@ function silverScales() {
   return smoothstep(0.05, 0.3, dot(albedo, LUMA)).mul(smoothstep(0.35, 0.8, colourless))
 }
 
-// Gives a node material the skin. `silver` 0 is an ordinary wet fish. The cel look has no shine.
+// Gives a node material the skin. `silver` 0 is an ordinary wet fish.
 export function applyFishSkin(material, silver = 0) {
-  if (CEL) {
-    material.userData.isAnimal = true
-    return
-  }
+  if (CEL) material.userData.isAnimal = true
   const back = smoothstep(0.1, 0.8, normalWorldGeometry.y)
   const wet = min(materialRoughness, max(materialRoughness.mul(WET_ROUGHNESS), WET_ROUGHNESS_FLOOR))
   const skin = mix(materialRoughness, wet, back)

@@ -13,7 +13,7 @@ assert.deepEqual([chooseQuality('?quality=toString', false).tier, chooseQuality(
 // Each look has its own steps; only one that does nothing but redraw more often is a luxury.
 assert.equal(chooseQuality('', false).steps, CEL_QUALITY.high)
 assert.equal(chooseQuality('', false, QUALITY).steps, QUALITY.high)
-assert.deepEqual([false, true].map(lite => chooseQuality('', lite).luxury), [false, true])
+assert.deepEqual([false, true].map(lite => chooseQuality('', lite).luxury), [false, false])
 assert.deepEqual([false, true].map(lite => chooseQuality('', lite, QUALITY).luxury), [true, false])
 
 // A step may only change what follows the scene: samples or buffers would rebuild every shader.

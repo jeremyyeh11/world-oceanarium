@@ -20,7 +20,7 @@ for (const look of Object.values(LIGHTING_LOOKS)) {
   assert.ok(look.heightFog.mid && look.heightFog.loss.length === 3)
   for (const name in look.settings) assert.ok(name in cel, `${name} is a setting`)
 }
-assert.equal(LIGHTING_LOOKS['the-reefs'].sunIntensity, 9.5)
+assert.equal(typeof LIGHTING_LOOKS['the-reefs'].settings.sunFull, 'number')
 for (const name in LOOK_SETTINGS) assert.ok(!(name in cel), `${name} means one thing only`)
 
 console.log('cel settings: OK')

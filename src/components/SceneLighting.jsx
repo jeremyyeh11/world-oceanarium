@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Fn, If, float, floor, mix, property, reference, renderGroup, texture, uniform, vec2, vec3 } from 'three/tsl'
-import { CEL, cel, wearSettings } from '../lighting/cel'
+import { CEL, cel, gentle, wearSettings } from '../lighting/cel'
 import { crisp, softTones, useCelLights } from '../lighting/celLight'
 import { redraws } from '../lighting/quality'
 import { celCaustics, sunCaustics } from '../utils/caustics'
@@ -106,19 +106,17 @@ function paintEnvironment(map, skyAt) {
 const farLight = property('float', 'farLight')
 // Where the shadow map begins and ends, WU from the sun.
 const SHADOW_DEPTH = [10, 230]
-const FEW_READS = LITE_GPU && !CEL
 
 // How the shadow map is read: a smooth tent over neighbouring texels, so an edge is soft and holds
 // still. (three's own filter scatters five reads by screen position, which leaves grain.)
-// 9 hardware-filtered reads span 5 texels; phones take 4 over 3, but not in the cel look, whose clean cut
-// would show the texels as teeth.
+// 9 hardware-filtered reads span 5 texels; phones take 4 over 3.
 const softShadow = /*@__PURE__*/ Fn(({ depthTexture, shadowCoord, shadow }) => {
   const size = reference('mapSize', 'vec2', shadow).setGroup(renderGroup)
   const at = shadowCoord.xy.mul(size).toVar()
   const corner = floor(at.add(0.5)).toVar()
   const s = at.add(0.5).sub(corner).toVar()
   const origin = corner.sub(0.5).toVar()
-  const [weights, offsets, total] = FEW_READS
+  const [weights, offsets, total] = LITE_GPU
     ? [[s.mul(-2).add(3), s.mul(2).add(1)], w => [s.oneMinus().add(1).div(w[0]).sub(1), s.div(w[1]).add(1)], 16]
     : [[s.mul(-3).add(4), vec2(7), s.mul(3).add(1)], w => [s.mul(-2).add(3).div(w[0]).sub(2), s.add(3).div(7), s.div(w[2]).add(2)], 144]
   const w = weights.map(weight => weight.toVar())
@@ -163,13 +161,14 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
     const strength = uniform(new THREE.Color()).setGroup(renderGroup)
       .onRenderUpdate((frame, self) => { self.value.copy(light.color).multiplyScalar(light.intensity) })
     if (CEL) {
-      // Kept apart for the cel model (lighting/celLight.js), which gives the bare shadow a crisp edge.
+      // Kept apart for the cel model (lighting/celLight.js), which cuts bands from the bare shadow.
       light.colorNode = Fn(() => {
         farLight.assign(1)
         return vec3(1)
       })()
-      const pale = mix(cel.shadowPale, 1, crisp(farLight, cel.shadowEdge))
-      light.userData.cel = { colour: strength.mul(sunThroughWater).mul(pale), caustics: celCaustics(caustics) }
+      const pale = mix(cel.shadowPale, 1, crisp(farLight, cel.shadowEdge, gentle))
+      const net = sunCaustics(caustics)
+      light.userData.cel = { colour: strength.mul(sunThroughWater).mul(pale), net, caustics: caustics ? celCaustics(net) : null }
     } else light.colorNode = strength.mul(sunCaustics(caustics)).mul(sunThroughWater)
     light.castShadow = true
     light.shadow.filterNode = softShadow
@@ -190,7 +189,7 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
     const { camera } = sun.shadow
     Object.assign(camera, { left: -halfSize, right: halfSize, top: halfSize, bottom: -halfSize, near: SHADOW_DEPTH[0], far: SHADOW_DEPTH[1] })
     camera.updateProjectionMatrix()
-    Object.assign(sun.shadow, { intensity: CEL ? 1 : shadow.intensity, bias: -0.0006, normalBias: CEL ? CLEAN_BIAS : 0.09, needsUpdate: true })
+    Object.assign(sun.shadow, { intensity: shadow.intensity, bias: -0.0006, normalBias: CEL ? CLEAN_BIAS : 0.09, needsUpdate: true })
   }, [sun, shadow])
 
   useEffect(() => {
@@ -256,7 +255,7 @@ export default function SceneLighting({ biome = 'ocean', paletteOverrides = null
   // The sun and the painted environment light a reserve between them; without a look, the older
   // set of lights, which flatters a single animal.
   if (palette.shadow) return <ShadowSun color={palette.key} intensity={palette.sunIntensity} shadow={palette.shadow} caustics={caustics} />
-  // One lamp makes clean bands; the environment's three tones do for the rest.
+  // The cel look needs only one of these. The Atlas adds two of its own (EncyclopediaPage.jsx).
   if (CEL) return <directionalLight position={[-8, 12, 8]} intensity={LAMP} color={palette.key} />
   const river = biome === 'tropical-river'
   return (

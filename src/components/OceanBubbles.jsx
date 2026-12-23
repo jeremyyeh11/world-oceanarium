@@ -5,7 +5,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { Fn, attribute, cameraPosition, dot, float, fwidth, length, max, modelViewMatrix, modelWorldMatrix, normalize, pow, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { createSpriteGeometry, spriteCorner, spriteVertex } from '../utils/spriteQuads'
 import { SUN_IN_WATER } from '../utils/waterWaves'
-import { CEL, cel } from '../lighting/cel.js'
+import { CEL, cel, gentle } from '../lighting/cel.js'
 import { crisp } from '../lighting/celLight.js'
 
 const BUBBLE_COUNT = 24
@@ -36,8 +36,9 @@ function createBubbleMaterial({ depthTest, opacityScale, sizeScale }) {
       // A drawn bubble: a thin ring and one round highlight.
       // One too small to show its ring is a plain disc.
       const tiny = smoothstep(0.05, 0.1, fwidth(dist))
-      const ring = crisp(dist.negate(), -0.44).mul(max(crisp(dist, 0.33), tiny))
-      const dot = crisp(length(uv.sub(vec2(-0.13, 0.13))).negate(), -0.09)
+      const soft = gentle.mul(0.12)
+      const ring = crisp(dist.negate(), -0.44, soft).mul(max(crisp(dist, 0.33, soft), tiny))
+      const dot = crisp(length(uv.sub(vec2(-0.13, 0.13))).negate(), -0.09, soft)
       return vec4(vec3(0.5, 0.86, 1), max(ring.mul(0.6), dot.mul(tiny.oneMinus())).mul(light.min(1)).mul(cel.bubbles).mul(opacityScale))
     }
     dist.greaterThan(0.5).discard()

@@ -17,8 +17,8 @@ import { CEL, asked } from '../lighting/cel.js'
 //   post         the finish (lighting/framePipeline.js): `contrast` and `saturation`, 1 = untouched;
 //                `bloom` the glow's strength, and how bright the water's surface and solid things
 //                must be to have any
-//   cel          what the cel-shaded look changes in any of these; `settings` holds this reserve's own
-//                values for the settings in lighting/cel.js
+//   cel          what the cel-shaded look changes in any of these, at every strength; `settings` holds this
+//                reserve's own values for the settings in lighting/cel.js
 const LOOKS = {
   'open-sea': {
     key: '#e4f2ff',
@@ -32,10 +32,8 @@ const LOOKS = {
     occlusion: { radius: 3, strength: 1.1 },
     post: { contrast: 1.06, saturation: 0.74, bloom: { strength: 0.4, surface: 0.36, solid: 1.6 } },
     cel: {
-      sunIntensity: 6,
-      heightFog: { clear: 18 },
       settings: {
-        animalTone: 0.9, shade: 0.3, softSpread: 0.3, softLight: 1.4, wash: 0.5, sunMid: 0.32, sunFull: 0.5, tones: 3.3, pictureColour: 0.7,
+        animalTone: 0.9, shade: 0.3, softSpread: 0.3, softLight: 1.4, wash: 0.5, sunMid: 0.38, sunFull: 0.6, tones: 3.3, pictureColour: 0.7,
         ripples: 0.5, hazeSteps: 5, shafts: 0.25,
       },
     },
@@ -54,17 +52,11 @@ const LOOKS = {
     shadow: { center: [4, -14, -18], halfSize: 62, intensity: 0.92 },
     occlusion: { radius: 5, strength: 1.5 },
     post: { contrast: 1.08, saturation: 0.78, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
-    // The full band is flat, so the sun that suits slanting faces would burn everything pale. The
-    // exposure lifts the rock and animals; the water stays the colour asked for.
     cel: {
-      key: '#fff4c4',
-      sunIntensity: 9.5,
-      exposure: 1.3,
-      heightFog: { clear: 40 },
       settings: {
-        animalTone: 0.62, softSpread: 0.12, softLight: 1.1, wash: 0.62, sunEdge: 0.12, sunMid: 0.48, tones: 6,
-        coralTone: 0.56, coralColour: 1.4, rockTone: 0.47, sandTone: 0.3,
-        waterTones: 7, ripples: 0.4,
+        animalTone: 0.62, softSpread: 0.12, softLight: 1.15, wash: 0.55, sunEdge: 0.12, sunMid: 0.5, sunFull: 0.85, tones: 6,
+        coralTone: 0.7, coralColour: 1.4, rockTone: 0.58, sandTone: 0.33,
+        waterTones: 7, ripples: 0.4, surfaceBase: 0.05,
       },
     },
   },
@@ -80,7 +72,6 @@ const LOOKS = {
     occlusion: { radius: 3, strength: 1.2 },
     post: { contrast: 1.06, saturation: 0.8, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
     cel: {
-      heightFog: { clear: 30 },
       settings: {
         animalTone: 0.8, shade: 0.3, softSpread: 0.3, softLight: 1.15, wash: 0.28, washFloor: 0.11, sunMid: 0.42, sunFull: 0.63, tones: 5, pictureColour: 1,
         rockTone: 1.3, shadowHigh: 8, shadowPale: 0.75, ripples: 0.4,

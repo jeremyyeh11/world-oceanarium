@@ -18,6 +18,8 @@ export const setting = (name, value) => {
 }
 
 export const cel = {
+  // The rock's facets, the shape of the grass and the size of the painted pictures are set by the first as the page loads.
+  strength: setting('strength', 0.5), // how far everything goes from the smooth look, 0, to flat bands with hard edges, 1
   // Surfaces (lighting/celLight.js). The sun, by how squarely a face meets it (0 edge-on, 1 square):
   sunEdge: setting('sunEdge', 0.06), // where shade ends and the middle band begins, -0.2 to 0.4
   sunFullEdge: setting('sunFullEdge', 0.42), // where full sun begins, sunEdge to 0.9
@@ -33,7 +35,7 @@ export const cel = {
   softSpread: setting('softSpread', 0.55), // how far the three tones differ, 0 (one tone) to 1
   softUpEdge: setting('softUpEdge', 0.45), // up-facing from this height of the normal, 0.1 to 0.9
   softDownEdge: setting('softDownEdge', 0.45), // the same for down-facing
-  wash: setting('wash', 0.35), // how much the water's colour replaces a thing's own in the shade, 0 to 0.8
+  wash: setting('wash', 0.35), // how much the water's colour replaces a thing's own in the shade at full strength, 0 to 0.8
   washFloor: setting('washFloor', 0.12), // how bright even a black thing's shade is, 0 to 0.4
   // Pictures on animals and corals.
   tones: setting('tones', 7), // steps of brightness from black to white, 3 to 16; some animals have their own (utils/fishSituationalLight.js)
@@ -43,16 +45,15 @@ export const cel = {
   coralColour: setting('coralColour', 1.25), // how colourful they are, 0 (grey) to 2.5
   // Scenery (components/sceneryMaterials.js).
   rockTone: setting('rockTone', 1.15), // brightness of the rock, 0.4 to 1.6
-  rockWarm: setting('rockWarm', 1.5), // its colour, 0 (grey) to 2 (rust)
+  rockWarm: setting('rockWarm', 1), // its colour, 0 (grey) to 2 (rust)
   rockBeds: setting('rockBeds', 0.82), // brightness of the rock's darker beds, 0.4 to 1 (no beds)
   rockWall: setting('rockWall', 0.88), // brightness of what does not face up, 0.5 to 1 (as the tops)
   sandTone: setting('sandTone', 0.72), // brightness of the sand, 0.4 to 1.1
   sandHollow: setting('sandHollow', 0.92), // brightness of the sand's hollows, 0.6 to 1 (one tone)
   // Caustics (utils/caustics.js), only in full sun.
-  causticLight: setting('causticLight', 0.1), // the lines' extra light, 0 (none) to 0.8
-  causticWidth: setting('causticWidth', 0.05), // how thick they are, 0.03 to 0.2
+  causticLight: setting('causticLight', 0.1), // the threads' extra light, 0 (none) to 0.8
   // Water.
-  waterTones: setting('waterTones', 8), // flat tones from the sea bed's colour up to the surface's (4 to 12)
+  waterTones: setting('waterTones', 8), // tones from the sea bed's colour up to the surface's (4 to 12)
   waterDeep: setting('waterDeep', 0.1), // how far the darkest tone is lifted off the sea bed's colour (0 to 0.3)
   waterWave: setting('waterWave', 1), // how far those edges wander up and down, WU at the water's reach (0 to 4, 0 level)
   hazeSteps: setting('hazeSteps', 7), // layers from clear to lost in the haze (3 to 12)
@@ -66,6 +67,9 @@ export const cel = {
   snow: setting('snow', 0.1), // how solid the drifting specks are (0 none, 1)
   bubbles: setting('bubbles', 0.3), // how solid the bubbles are (0 none, 1)
 }
+
+// How far from the strong look everything is. An edge between two tones is this share of its softest width.
+export const gentle = cel.strength.oneMinus()
 
 // A reserve's own values for these (`cel.settings` in data/lightingLooks.js), put on whenever it is the one
 // being drawn. The address bar outranks them.

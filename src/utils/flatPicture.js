@@ -1,14 +1,16 @@
 import * as THREE from 'three'
+import { cel } from '../lighting/cel.js'
 
 // A model's picture as the cel look paints it (docs/lighting.md): photos carry pores, scratches, shine
 // and the water behind the animal, which flat bands of light would break up on. Only the part the model
 // wears is kept. Even areas in it are smoothed out and marked edges stay (a guided filter, He et al.
 // 2010), so the shader cuts the picture's brightness into tones (lighting/celLight.js levels) along
-// long clean curves. Marks a photo shows too badly are drawn by hand (`paint` below).
+// long clean curves. Marks a photo shows too badly are drawn by hand (`paint` below). The shader mixes this
+// with the photo itself by `cel.strength`.
 
-// Pixels along the longer side.
-const SIZE = 512
-// Smaller pictures are flat enough.
+// Pixels along the longer side. Only a strong look shows more than half of them.
+const SIZE = cel.strength.value > 0.7 ? 512 : 256
+// Smaller pictures are flat enough, unless tones are to be read from them (`range`).
 const SMALLEST = 200
 // How broad the light and shade are that `even` takes out, as a part of the picture.
 const EVEN_REACH = 0.06
@@ -16,7 +18,7 @@ const flat = new WeakMap()
 
 // How far a cut-out's edge is rounded off, in pixels of the smaller picture, and how full it stays:
 // lace becomes clean lobes with holes, where single threads would only speckle.
-const LACE_REACH = 3
+const LACE_REACH = Math.round(SIZE / 170)
 const LACE_GAIN = 1.25
 
 // The average over a square of `reach` pixels each way round every pixel, in place.
@@ -141,12 +143,7 @@ function paintOver([tone, yellow], areas, width, height) {
 const LUMA = [0.3, 0.59, 0.11]
 
 // The picture as smooth planes of red, green, blue and alpha, 0 to 255.
-function flatten(texture, { reach, marks, lace, range = null, weights = LUMA, yellow, even, paint, size = SIZE }, worn) {
-  const { image } = texture
-  const part = wornPart(texture, worn)
-  const scale = Math.min(1, size / Math.max(image.width * part.width, image.height * part.height))
-  const width = Math.max(1, Math.round(image.width * part.width * scale))
-  const height = Math.max(1, Math.round(image.height * part.height * scale))
+function flatten({ image }, { part, width, height }, { reach, marks, lace, range = null, weights = LUMA, yellow, even, paint }, worn) {
   const context = canvasOf(width, height)
   context.drawImage(image, part.x * image.width, part.y * image.height, part.width * image.width, part.height * image.height, 0, 0, width, height)
   const { data } = context.getImageData(0, 0, width, height)
@@ -192,7 +189,7 @@ function flatten(texture, { reach, marks, lace, range = null, weights = LUMA, ye
   const alpha = plane()
   for (let i = 0; i < count; i += 1) alpha[i] = data[i * 4 + 3]
   if (lace) average(alpha, width, height, LACE_REACH).forEach((value, i) => { alpha[i] = Math.min(value * LACE_GAIN, 255) })
-  return { planes: [...planes, alpha], width, height, part }
+  return [...planes, alpha]
 }
 
 // Half floats, a photo's colours as linear light: in the 256 steps of an ordinary picture the edge of a
@@ -212,6 +209,28 @@ function toHalf(planes, curved) {
   return data
 }
 
+// Painting takes some 10 ms a picture, so they are painted one after another with room for a frame
+// between. A reserve waits for them behind its loading screen (TankView.jsx WarmScene); an animal that
+// comes later wears one even tone for a moment.
+const UNPAINTED = THREE.DataUtils.toHalfFloat(0.4)
+const waiting = []
+let painted = Promise.resolve()
+export const picturesPainted = () => painted
+function paintLater(paint) {
+  waiting.push(paint)
+  if (waiting.length > 1) return
+  painted = new Promise(done => {
+    const next = () => {
+      try { waiting[0]() } finally {
+        waiting.shift()
+        if (waiting.length) setTimeout(next)
+        else done()
+      }
+    }
+    setTimeout(next)
+  })
+}
+
 // The flat copy of a texture, made once for each.
 //   reach     how far areas run together, in pixels of a picture 512 across
 //   marks     how strong a mark must be to stay, in levels of 255: 15 keeps fine stripes, 60 only the
@@ -225,14 +244,18 @@ function toHalf(planes, curved) {
 //             shapes. A shape is the corners round it, `x,y x,y`, in hundredths of the part the model
 //             wears, from its top left; `x,y,radius` is a round spot
 //   even      broad light and shade are taken out first, which leaves the marks, round a brightness of 128
-//   size      pixels along the longer side, for a picture of very fine marks
+//   detail    how many times as many pixels as usual, for a picture of very fine marks
 //   worn      geometries that wear it: the rest of the picture is left out
 export function flatPicture(texture, options, worn = null) {
   const image = texture?.image
-  if (!image?.width || Math.max(image.width, image.height) < SMALLEST || typeof document === 'undefined') return texture
+  if (!image?.width || typeof document === 'undefined') return texture
+  if (!options?.range && Math.max(image.width, image.height) < SMALLEST) return texture
   if (flat.has(texture)) return flat.get(texture)
-  const { planes, width, height, part } = flatten(texture, { reach: 7, marks: 24, ...options }, worn)
-  const copy = new THREE.DataTexture(toHalf(planes, !options?.range), width, height, THREE.RGBAFormat, THREE.HalfFloatType)
+  const part = wornPart(texture, worn)
+  const [across, down] = [image.width * part.width, image.height * part.height]
+  const scale = Math.min(1, (SIZE * (options?.detail ?? 1)) / Math.max(across, down))
+  const [width, height] = [across, down].map(side => Math.max(1, Math.round(side * scale)))
+  const copy = new THREE.DataTexture(new Uint16Array(width * height * 4).fill(UNPAINTED), width, height, THREE.RGBAFormat, THREE.HalfFloatType)
   for (const key of ['name', 'channel', 'wrapS', 'wrapT', 'flipY', 'anisotropy', 'rotation']) copy[key] = texture[key]
   for (const key of ['offset', 'repeat', 'center']) copy[key].copy(texture[key])
   if (part !== WHOLE) {
@@ -243,6 +266,12 @@ export function flatPicture(texture, options, worn = null) {
   copy.generateMipmaps = true
   copy.minFilter = THREE.LinearMipmapLinearFilter
   copy.needsUpdate = true
+  paintLater(() => {
+    // Its reserve may be gone by now, and the photo with it.
+    if (!image.width) return
+    copy.image.data = toHalf(flatten(texture, { part, width, height }, { reach: 7, marks: 24, ...options }, worn), !options?.range)
+    copy.needsUpdate = true
+  })
   // Freed on the graphics card with the picture it came from, and sent again if that is drawn again.
   texture.addEventListener('dispose', () => copy.dispose())
   flat.set(texture, copy)

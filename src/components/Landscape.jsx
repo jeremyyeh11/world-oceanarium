@@ -143,8 +143,8 @@ function* thicketReefSurfaces(landscape, colonies, meshes, kit) {
 }
 
 // A coral kit's meshes by name and one material per kit model (its baked colour and normal
-// maps), two-sided when the kit says so (`doubleSided`). No nodes of their own: the renderer then
-// skips a still mesh's own uniforms every frame.
+// maps), two-sided when the kit says so (`doubleSided`). In the smooth look they have no nodes of their
+// own: the renderer then skips a still mesh's own uniforms every frame.
 function useCoralKit(kit, debugLodView) {
   const gltf = useGLTF(kit.path)
   const maps = useTexture(kit.models.flatMap(model => [model.color, model.normal]))
@@ -158,6 +158,8 @@ function useCoralKit(kit, debugLodView) {
       texture.needsUpdate = true
     }
     color.colorSpace = THREE.SRGBColorSpace
+    // How paintCoral knows it.
+    color.name = model.color
     return paintCoral(new MeshStandardNodeMaterial({
       map: color, normalMap: normal, roughness: 0.85, metalness: 0, envMapIntensity: 0.35,
       side: kit.doubleSided ? THREE.DoubleSide : THREE.FrontSide,

@@ -15,6 +15,7 @@ import { clearedDebugLayers, reservePopulation } from '../utils/debugMenu'
 import SceneLighting from './SceneLighting'
 import UnderwaterFX from './UnderwaterFX'
 import InfoCard from './InfoCard'
+import { picturesPainted } from '../utils/flatPicture'
 import { creatureBodyLengthWU, isMolaCreature, resolveSpecies } from '../utils/speciesLookup'
 import { landscapeForTank } from '../data/landscapes'
 import { DEBUG_TOGGLE_EVENT } from '../utils/debugIdentifiers'
@@ -115,6 +116,8 @@ function WarmScene({ environmentId, ready, paused, onPrepared }) {
         await nextFrame()
         if (stopped) return
       }
+      await picturesPainted()
+      if (stopped) return
       // Both are asked about before the first draw: shadows by the shaders, sizes by the reflection.
       markShadows(scene)
       scene.updateMatrixWorld()

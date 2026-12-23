@@ -9,7 +9,7 @@ import {
 import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
 import { SUN_DIRECTION } from '../utils/sun'
 import { smoothTransmittance, toneColor, waterColor, waterTone, waterTransmittance } from '../utils/heightFog'
-import { CEL, cel } from '../lighting/cel.js'
+import { CEL, cel, gentle } from '../lighting/cel.js'
 import { crisp } from '../lighting/celLight.js'
 import { LITE_GPU } from '../utils/lightingMode'
 import { WAVE_ANISOTROPY, waveLength, waveSlope } from '../utils/waterWaves'
@@ -70,11 +70,11 @@ const skyLight = Fn(([direction, sky, sun, roughness, time]) => {
   return mix(clear, sky, cover.mul(0.7)).mul(SKY_LIGHT).add(sun.mul(disc.add(glare)))
 })
 
-// The cel look's surface (lighting/cel.js): the same water with a few broad ripples, in flat shapes.
-const CEL_LAYERS = [
-  { tile: 97, turn: 0.35, rate: 0.5, slope: 0.05, drift: [0.21, 0.08] },
-  { tile: 41, turn: 1.52, rate: 0.85, slope: 0.075, drift: [-0.1, 0.17] },
-]
+// The cel look's surface (lighting/cel.js): the same water in fewer tones. At full strength only the two broad
+// ripples are left, with these slopes times cel.ripples; below it the fine ones soon come back.
+const BROAD = cel.strength.mul(cel.strength)
+const BROAD_SLOPES = [0.05, 0.075]
+const CEL_LAYERS = LITE_GPU ? LAYERS.slice(0, 4) : LAYERS
 
 // How far (cosine) the sun's disc and the glare round it reach in the sky.
 const CEL_SUN = [0.985, 0.94]
@@ -85,21 +85,22 @@ const celSurface = ({ time, offset, sky, sun }) => Fn(() => {
   const view = toSurface.div(range).toVar()
   const p = positionWorld.xz.add(offset).toVar()
   const slope = vec2(0).toVar()
-  for (const layer of CEL_LAYERS) {
-    slope.addAssign(waveSlope(p.add(slope.mul(layer.tile * 0.35)), time.mul(cel.rippleSpeed), layer).mul(cel.ripples.mul(layer.slope)))
-  }
-  // Far off they would crowd into thin lines, so the sea calms down toward the horizon.
-  slope.mulAssign(smoothstep(35, 110, range).oneMinus())
+  CEL_LAYERS.forEach((layer, i) => {
+    const steep = mix(layer.slope, cel.ripples.mul(BROAD_SLOPES[i] ?? 0), BROAD)
+    slope.addAssign(waveSlope(p.add(slope.mul(layer.tile * 0.35)), time.mul(cel.rippleSpeed), layer).mul(steep))
+  })
+  // Far off, broad ripples would crowd into thin lines, so the sea calms down toward the horizon.
+  slope.mulAssign(smoothstep(35, 110, range).mul(BROAD).oneMinus())
   const n = normalize(vec3(slope.x, -1, slope.y)).toVar()
 
   // The mirror, the light its ripples catch, and the haze in front of it are all worked out as how
-  // light the water is, and cut into tones only once: the open water's own tones, which it meets at
+  // light the water is, and turned into tones only once: the open water's own tones, which it meets at
   // the horizon without an edge.
   const bounced = reflect(view, n).toVar()
   bounced.y.assign(min(bounced.y, -0.02))
   const caught = smoothstep(-0.12, 0.22, slope.x.mul(SUN_SIDE[0]).add(slope.y.mul(SUN_SIDE[1])))
   const lit = waterTone(vec3(view.x, max(view.y, 0.6), view.z).normalize(), 1)
-  const tone = mix(waterTone(bounced.normalize(), 1), lit, caught.mul(cel.surfaceLight).add(cel.surfaceBase))
+  const tone = mix(waterTone(bounced.normalize(), 1), lit, caught.mul(mix(0.32, cel.surfaceLight, cel.strength)).add(cel.surfaceBase.mul(cel.strength)))
   const behind = waterTone(view, 1).toVar()
   const colour = toneColor(mix(behind, tone, smoothTransmittance(range).g), 0).toVar()
 
@@ -109,14 +110,14 @@ const celSurface = ({ time, offset, sky, sun }) => Fn(() => {
   const cosAir = sqrt(max(sinAir2.oneMinus(), 0.004)).toVar()
   const out = normalize(view.mul(1.333).add(n.mul(cosWater.mul(1.333).sub(cosAir)))).toVar()
   const towardSun = dot(out, vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z)).toVar()
-  const window = mix(sky.mul(vec3(0.5, 0.72, 0.9)), sky, crisp(sinAir2.negate(), -0.8)).toVar()
-  window.assign(mix(window, sky.mul(vec3(0.42, 0.68, 0.92)), crisp(out.y, 0.72)))
-  window.assign(mix(window, sun.mul(1.3), crisp(towardSun, CEL_SUN[1])))
-  window.assign(mix(window, sun.mul(4), crisp(towardSun, CEL_SUN[0])))
-  // One haze for the whole window, as thick as at its rim, so it stays flat.
+  const window = mix(sky.mul(vec3(0.5, 0.72, 0.9)), sky, crisp(sinAir2.negate(), -0.8, gentle.mul(0.8))).toVar()
+  window.assign(mix(window, sky.mul(vec3(0.32, 0.58, 0.9)), crisp(out.y, 0.6, gentle.mul(1.6))))
+  window.assign(mix(window, sun.mul(1.3), crisp(towardSun, CEL_SUN[1], gentle.mul(0.1))))
+  window.assign(mix(window, sun.mul(4), crisp(towardSun, CEL_SUN[0], gentle.mul(0.02))))
+  // One haze for the whole window, as thick as at its rim, so it stays even.
   const rim = positionWorld.y.sub(cameraPosition.y).abs().mul(1.51)
   const seen = mix(toneColor(behind, 0), window.mul(cel.windowLight), smoothTransmittance(max(range, rim)))
-  colour.assign(mix(colour, seen, crisp(sinAir2.negate(), -1)))
+  colour.assign(mix(colour, seen, crisp(sinAir2.negate(), -0.94, gentle.mul(0.5))))
   return vec4(colour, 1)
 })
 

@@ -10,7 +10,7 @@ import { LITE_GPU } from '../utils/lightingMode'
 import { createSpriteGeometry, spriteCorner, spriteVertex } from '../utils/spriteQuads'
 import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
 import { SUN_IN_WATER, waveSlope } from '../utils/waterWaves'
-import { CEL, cel } from '../lighting/cel.js'
+import { CEL, cel, gentle } from '../lighting/cel.js'
 import { crisp } from '../lighting/celLight.js'
 
 const TIME = uniform(0)
@@ -86,12 +86,12 @@ function createSnowMaterial(box, blurred) {
   }
 
   if (CEL) {
-    // Small flat discs, all alike but for their size, which is also how they come and go.
+    // Small discs, all alike but for their size, which is also how they come and go.
     const shown = inside.mul(smoothstep(8, 40, away).oneMinus()).mul(smoothstep(SURFACE_PLANE_Y - 0.6, SURFACE_PLANE_Y, world.y).oneMinus())
     material.vertexNode = spriteVertex(world, size.mul(float(38).div(max(8, away))).mul(shown.sqrt()))
     material.colorNode = Fn(() => {
       const p = varying(spriteCorner)
-      return vec4(vec3(0.48, 0.91, 1), crisp(length(p).negate(), -0.38).mul(cel.snow))
+      return vec4(vec3(0.48, 0.91, 1), crisp(length(p).negate(), -0.36, gentle.mul(0.28)).mul(cel.snow))
     })()
     return material
   }
@@ -142,7 +142,7 @@ function createShaftMaterial() {
   material.vertexNode = cameraProjectionMatrix.mul(view)
   const world = varying(cameraWorldMatrix.mul(view).xyz)
   const fade = varying(exp(distance.mul(-0.035)).mul(attribute('aThickness', 'float')))
-  // Looking up or down, the slices cut across the drawn blades and would show them as blobs.
+  // Looking up or down, the slices cut across the blades and would show them as blobs.
   const level = varying(smoothstep(0.25, 0.55, cameraWorldMatrix.element(2).y.abs()).oneMinus())
 
   material.colorNode = Fn(() => {
@@ -154,9 +154,9 @@ function createShaftMaterial() {
     const fine = waveSlope(p, TIME, { tile: 15, turn: 1.9, rate: 0.31, drift: [-0.06, 0.04] })
     const focus = broad.x.mul(0.72).add(fine.x.mul(CEL ? 0.25 : 0.5))
     if (CEL) {
-      // Flat blades of light, tapering to a point as they go down.
+      // Blades of light, tapering to a point as they go down.
       const from = smoothstep(0, 4, below).oneMinus().mul(0.8).add(max(below, 0).mul(0.014)).add(0.62)
-      return vec4(vec3(0.05, 0.3, 0.62), crisp(focus, from).mul(smoothstep(12, 34, below).oneMinus()).mul(level).mul(fade).mul(strength).mul(cel.shafts))
+      return vec4(vec3(0.05, 0.3, 0.62), crisp(focus, from, gentle.mul(2)).mul(smoothstep(12, 34, below).oneMinus()).mul(level).mul(fade).mul(strength).mul(cel.shafts))
     }
     const shaft = pow(smoothstep(0.1, 2.1, focus), 1.6)
     // They gather a little under the surface and thin out into the deep.

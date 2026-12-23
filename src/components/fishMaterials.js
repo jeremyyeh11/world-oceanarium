@@ -3,7 +3,7 @@ import {
   Fn, Loop, abs, dot, float, floor, fract, materialOpacity, max, mix, normalView, output,
   positionGeometry, positionViewDirection, pow, uniform, vec3, vec4,
 } from 'three/tsl'
-import { CEL } from '../lighting/cel.js'
+import { CEL, cel } from '../lighting/cel.js'
 import { createFishMotion } from '../utils/fishMotionNodes.js'
 import { applyFishSkin, fishSilver, skinColour } from '../utils/fishSituationalLight.js'
 import { wearing } from '../utils/flatPicture.js'
@@ -70,9 +70,10 @@ const fbm = Fn(([point]) => {
 function variedColor(skin, { noise: strength = 0.2, noiseScale = 3 }, noiseOffset, adjust) {
   return Fn(() => {
     const base = skin.toVar()
-    // The three octaves' weights sum to 0.875: keep the multiplier centred on 1. The cel look's flat
-    // tones would break up on it, so there a fish differs from its neighbour as a whole.
-    const mottle = CEL ? float(1) : fbm(positionGeometry.mul(noiseScale).add(noiseOffset)).mul(2 / 0.875).sub(1).mul(strength).add(1)
+    // The three octaves' weights sum to 0.875: keep the multiplier centred on 1. Flat tones would break up
+    // on it, so the stronger the cel look, the more a fish differs from its neighbour only as a whole.
+    let mottle = fbm(positionGeometry.mul(noiseScale).add(noiseOffset)).mul(2 / 0.875).sub(1).mul(strength).add(1)
+    if (CEL) mottle = mix(mottle, 1, cel.strength)
     const colour = base.rgb.mul(mottle).toVar()
     const luma = dot(colour, vec3(0.2126, 0.7152, 0.0722))
     colour.assign(max(vec3(0), mix(vec3(luma), colour, adjust.y)))

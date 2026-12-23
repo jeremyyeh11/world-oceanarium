@@ -7,40 +7,51 @@ one backend at most.
 
 ## The cel look
 
-Light, shadow and water come in a few flat bands with clean edges instead of gradients, so photo-textured
-rock, painted animals and water look drawn by one hand. It is the default; `?look=real` brings back the
-smooth look, whose shaders are as they were (`CEL` is read as a shader is built). The rest of this page
-describes the smooth look; what the cel look does otherwise:
+Light, shadow and water fall in a few broad tones instead of gradients, so photo-textured rock, painted
+animals and water look drawn by one hand. It is the default; `?look=real` brings back the smooth look, whose
+shaders are as they were (`CEL` is read as a shader is built).
 
-- **Settings** — `src/lighting/cel.js`, one line each with its meaning and range. All are uniforms.
-  `?cel=rockTone:0.8,sandTone:0.6` tries values without a rebuild, and also takes the names in
-  `LOOK_SETTINGS` (`src/data/lightingLooks.js`) for a reserve's own numbers and colours
-  (`waterLow:0x051a40`). A reserve keeps its own under `cel` in its look, those from `cel.js` under
-  `cel.settings`.
+`cel.strength` is the one dial for it: 0 is close to the smooth look, 1 is flat bands with hard edges, and
+0.5, the default, a naturally lit scene in calm, soft-edged tones. `?cel=strength:0.7` tries another. Below 1
+the bands' edges widen and the smooth look shows through. Whatever is added to the cel look must follow it.
+The rest of this page describes the smooth look; what the cel look does otherwise:
+
+- **Settings** — `src/lighting/cel.js`, one line each with its meaning and range. All are uniforms; only the
+  rock's facets, the shape of the grass and the size of the painted pictures are set once, by the `strength`
+  the page loads with. `?cel=rockTone:0.8,sandTone:0.6` tries values without a rebuild, and also takes the
+  names in `LOOK_SETTINGS` (`src/data/lightingLooks.js`) for a reserve's own numbers and colours
+  (`waterLow:0x051a40`). A reserve keeps its own under `cel.settings` in its look. Sun, exposure and water
+  are those of the smooth look, so that strength 0 matches it: brighten the bands with `sunMid`, `sunFull`
+  and `softLight`.
 - **Surfaces** — `src/lighting/celLight.js` takes the place of three's lighting model for every standard
-  material: the sun in three bands, shade in three tones (up, level, down) taken from the painted
-  environment, and no shine. A thrown shadow and a side turned away are the same band. `crisp()` is
-  the edge to use everywhere: one pixel wide, from `fwidth`. Sea fans and seagrass take only part of a
-  thrown shadow, and each leaf of grass takes it whole and gently, so a turtle passing over does not
-  make the meadow flash.
-- **Pictures** — `src/utils/flatPicture.js` keeps the part of a photo that a model wears and smooths it as
-  it loads (about 10 to 60 ms each). An animal's photo only says where its tones lie; the flat colours are
-  given per species in `SKIN_BY_MODEL` (`fishSituationalLight.js`). Where the photo shows a marking badly
-  (shine over a tuna's dark back, bars that fade), `paint` there draws it as a shape. Species not listed
-  keep the photo's colours in steps of brightness. Far animals use smaller copies of the picture, so they
-  turn into a few broad patches. A coral is one colour, never paler than the animals; fans, brain corals
-  and clams get two or three tones of it (`src/utils/coralPaint.js`). Rock and sand are painted from
-  their place in the world, not from photos (`sceneryMaterials.js`).
-- **Water** — `heightFog.js` cuts the open water into tones and the haze over the sand into layers. Haze on
-  animals and corals stays smooth: they would flash as they cross from one layer to the next. The first
-  layer has no edge, which would slide over the near sand as the camera moves. A rock takes its haze and
-  sunlight from one point a little above its middle (`standsAt`, set in `landscapeRocks.js`), so it is one
-  clean sheet.
+  material. It works out three's own light (with relief and shine) and the bands, and mixes them by
+  `cel.strength`. The bands: the sun in three, shade in three tones (up, level, down) taken from the painted
+  environment, and no shine. A thrown shadow and a side turned away are the same band. `crisp()` is the edge
+  to use everywhere: one pixel wide, from `fwidth`, or as soft as asked; `gentle` (`cel.js`) is the softness
+  to ask for. Sea fans and seagrass take only part of a thrown shadow, and it creeps gently along each leaf
+  of grass, so a turtle passing over does not make the meadow flash.
+- **Pictures** — animals and corals mix their photo with a painted copy by `cel.strength`, in the shader, so
+  both pictures are on the graphics card. `src/utils/flatPicture.js` paints the copies one after another
+  behind the loading screen, about 10 ms each: it keeps the part that a model wears and smooths it. It only
+  says where the tones lie; the flat colours are given per species in `SKIN_BY_MODEL`
+  (`fishSituationalLight.js`). Where the photo shows a marking badly (shine over a tuna's dark back, bars
+  that fade), `paint` there draws it as a shape. Species not listed keep the photo's colours in steps of
+  brightness. Far animals use smaller copies of the picture, so they turn into a few broad patches. A
+  coral's painted tone is one colour, never paler than the animals, and its photo is dimmed toward that;
+  fans, brain corals and clams get two or three tones (`src/utils/coralPaint.js`). Rock and sand mix their
+  photos and relief with tones painted from their place in the world (`sceneryMaterials.js`).
+- **Water** — `heightFog.js` lets the open water rise in tones and the haze over the sand in layers, at the
+  default strength no more than a hint. Haze on animals and corals stays smooth: they would flash as they
+  cross from one layer to the next. The first layer has no edge, which would slide over the near sand as the
+  camera moves. At full strength a rock has the haze and the sunlight of one point a little above its middle
+  (`standsAt`, set in `landscapeRocks.js`), so it is one calm sheet; at the default strength hardly any of
+  that is left, or the feet of the far pillars would look like glass.
 - **Shadows** — the shadow of a thrower more than `shadowHigh` WU up is pale (`SceneLighting.jsx`), so the
   ray school does not break up the sand while a turtle near it keeps a dark one.
-- **Seagrass** — clumps of one tone with fewer, broader leaves that throw no shadow (`seagrassGeometry.js`).
-- **Surface, shafts, specks** — a few broad ripples, no mirrored reef; two slices of flat blades; fewer,
-  flat specks.
+- **Seagrass** — the stronger the look, the more each clump is one tone and the fewer, broader and more
+  splayed its leaves. They throw no shadow (`seagrassGeometry.js`).
+- **Surface, shafts, specks** — fine ripples that give way to a few broad ones as the strength rises, no
+  mirrored reef; two slices of soft blades; fewer specks.
 - **Frame** — no contact shade, no glow and no second buffer.
 
 ## Changing a reserve
@@ -126,8 +137,8 @@ frames, and stops trying once a climb does not last. If the lowest step did not 
 10% shorter, the graphics card was not the cause and step 0 returns for good (`high`: step 1).
 
 The cel look has its own, shorter lists (`CEL_QUALITY`): only how often shadows are redrawn and the
-resolution. It starts with a redraw every frame on every card, since a clean-cut shadow that moves every
-other frame is seen to jerk. This has not been timed on a real phone.
+resolution. `high` starts with a redraw every frame, `lite` with every other. This has not been timed on a
+real phone.
 
 No step builds shaders: a change comes in the middle of a dive, and building them froze the picture for
 70 to 180 ms. `framePipeline.js` builds everything step 0 asks for, once, and the other steps only

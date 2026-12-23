@@ -10,8 +10,8 @@ Versioning convention notes:
 
 ## v0.53.0 — Lighting redesign on a new renderer
 
-Status: in development (`v0.53.0-dev_2`, 2026-12-22), branch `feat/webgpu-renderer`. Awaiting Jeremy's
-review. Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign on the old renderer,
+Status: in development (`v0.53.0-dev_3`, 2026-12-23), branch `feat/cel-shading`, which continues
+`feat/webgpu-renderer`. Awaiting Jeremy's review. Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign on the old renderer,
 which was never released; this bucket covers both. Contract, settings and measurements:
 `docs/lighting.md`. No physical phone has been measured.
 
@@ -25,6 +25,9 @@ which was never released; this bucket covers both. Contract, settings and measur
 - Caustics are part of the sun's light in The Reefs and The Shallows, so they fall on sand, rock, coral
   and animals alike and stop in shadow. The painted fish light pools and shade are gone.
 - Wet backs and silvery scales reflect the painted sky and water. Models stay faceted.
+- Light and shadow fall in a few broad, soft-edged tones, and photo textures, rock, corals and water are
+  calmed by the same amount, so a reserve looks drawn by one hand. `cel.strength` sets how far: 0 smooth,
+  0.5 now, 1 flat bands with hard edges. `?cel=strength:0.7` tries another; `?look=real` is the smooth look.
 - Colour is about a quarter softer in every reserve than in the first preview.
 - The fake sun beams are gone from The Reefs and The Shallows, and so are the two full-screen CSS tints
   that darkened the lower part of every reserve.

@@ -42,7 +42,7 @@ const plain = (shadowEvery, resolution = 1) => ({
 })
 export const CEL_QUALITY = {
   high: [plain(1), plain(2, 0.8), plain(3, 0.65)],
-  lite: [plain(1), plain(2), plain(2, 0.8), plain(3, 0.65)],
+  lite: [plain(2), plain(3, 0.8), plain(4, 0.65)],
 }
 
 // `search`: the page's query string.

@@ -28,8 +28,9 @@ Water colours are given as wanted on the screen: `heightFog.js` works back throu
 - **Light from all round** — the environment map painted in `SceneLighting.jsx`: a bright round
   window of sky overhead, the water's colours below, and light thrown back by the sea bed.
 - **Water surface** — `src/components/WaterCeiling.jsx`. Sky shows within about 49° of straight up;
-  beyond that the surface mirrors the water and, on desktop, the reef and the larger animals
-  (`src/utils/waterMirror.js`, a small second drawing of the scene). Ripples: `waterWaves.js`.
+  beyond that the surface mirrors the water's own colour. It alone is painted: calm ripples in a few
+  soft-edged tones, as far from smooth as `PAINT` says (0 to 1; Jeremy chose 0.7). Ripples:
+  `waterWaves.js`. The rest of the painted look is archived: `docs/cel-look.md`.
 - **Fish** — `src/components/fishMaterials.js` gives all fish of a species one material per model
   part. What differs between two fish is stored on their meshes (`userData.fishMotion`,
   `userData.fishLook`). Four or more alike are drawn as one instanced mesh (`fishBatches.js`).
@@ -39,11 +40,11 @@ Water colours are given as wanted on the screen: `heightFog.js` works back throu
   multisampling as linear light; then contact shade, glow, ACES tone mapping, a light grade and
   dither happen in one last full-screen draw. The soft light is kept in a second buffer
   (`ambientSplit.js`), so contact shade never dims direct sun. Phones shade the whole colour, less.
-- **Placing the scene** — `src/lighting/placedScene.js`. The scene is drawn up to three times a frame
-  (reflection, shadow map, picture) but walked only once: after every animal has moved, `placeScene`
-  works out where everything stands and lists what there is to draw, and all three use that. So
+- **Placing the scene** — `src/lighting/placedScene.js`. The scene is drawn up to twice a frame
+  (shadow map, picture) but walked only once: after every animal has moved, `placeScene`
+  works out where everything stands and lists what there is to draw, and both use that. So
   nothing in a tank may move, appear or disappear between a frame's first drawing and its last.
-  Move things in a `useFrame` with no priority; the reflection runs at 0.5 and the frame at 1.
+  Move things in a `useFrame` with no priority; the frame runs at 1.
 - **Light shafts and marine snow** — `src/components/UnderwaterFX.jsx`. A tank's
   `lighting.godRays: false` leaves the shafts out: The Reefs and The Shallows do.
 
@@ -62,17 +63,16 @@ change between reserves should be uniforms, or each change builds shaders again.
 | --- | --- | --- |
 | Shadow map | 2048, every frame | 1024, every 3rd frame |
 | Contact shade | half size, 36 reads, separate soft light | quarter size, 12 reads |
-| Glow | yes | no |
-| Mirrored reef | every frame | no |
+| Glow (bright solid things, never the water surface) | yes | no |
 
 Each is a list of steps (`QUALITY` in `src/lighting/quality.js`). The table is step 0, and a governor
 picks between them:
 
 | high | lite | |
 | --- | --- | --- |
-| 1 | | The shadow map and the mirrored reef are redrawn every 2nd frame, in turn. |
+| 1 | | The shadow map is redrawn every 2nd frame. |
 | 2 | 1 | Less contact shade and no glow (`high`), or no contact shade (`lite`). |
-| 3 | 2 | No contact shade and no mirrored reef, the shadow map every 4th frame, the scene at 0.8 of its size. |
+| 3 | 2 | No contact shade, the shadow map every 4th frame, the scene at 0.8 of its size. |
 | 4 | 3 | The shadow map every 6th frame, the scene at 0.65 of its size. |
 
 Animals move every frame, so a shadow redrawn less often follows them in small jerks. That is why the

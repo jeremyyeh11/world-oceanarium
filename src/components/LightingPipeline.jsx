@@ -7,9 +7,9 @@ import { markShadows } from '../utils/markShadows'
 
 const QUALITY = chooseQuality(typeof window === 'undefined' ? '' : window.location.search)
 
-// Draws the tank (docs/lighting.md), in place of r3f's own render. The sun's shadow map and the
-// surface's reflection are redrawn by SceneLighting.jsx and WaterCeiling.jsx, before this, as often as
-// `redraws` allows. `look`: the reserve's entry in data/lightingLooks.js. `hidden`: nobody sees it.
+// Draws the tank (docs/lighting.md), in place of r3f's own render. The sun's shadow map is
+// redrawn by SceneLighting.jsx as often as `redraws` allows. `look`: the reserve's entry in
+// data/lightingLooks.js. `hidden`: nobody sees it.
 export default function LightingPipeline({ look, hidden = false }) {
   const gl = useThree(state => state.gl)
   const scene = useThree(state => state.scene)
@@ -32,12 +32,10 @@ export default function LightingPipeline({ look, hidden = false }) {
     if (next !== step.current) {
       step.current = next
       pipeline.setStep(steps[next])
-      redraws.mirrorEvery = steps[next].mirrorEvery
       redraws.shadowEvery = steps[next].shadowEvery
       gl.domElement.dataset.quality = `${tier} ${next}`
     }
     pipeline.setLook(look)
-    // Unless the reflection already has (utils/waterMirror.js).
     placeScene(gl, scene)
     try {
       pipeline.render()

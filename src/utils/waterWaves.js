@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { cos, float, sin, texture, vec2 } from 'three/tsl'
+import { cos, sin, texture, vec2 } from 'three/tsl'
 import { SUN_DIRECTION } from './sun'
 import { LITE_GPU } from './lightingMode'
 
@@ -106,7 +106,7 @@ function waveTexture() {
   return shared
 }
 
-export const WAVE_ANISOTROPY = LITE_GPU ? 4 : 12
+const WAVE_ANISOTROPY = LITE_GPU ? 4 : 12
 
 // The waves at one scale. `position` is a vec2 in WU, `tile` how many WU the pattern covers,
 // `turn` its angle, `rate` how fast its waves run (radians a second) and `drift` how the whole
@@ -121,9 +121,6 @@ export function waveSlope(position, time, { tile, turn, rate, drift = [0, 0] }) 
   const slope = moments.xy.mul(cos(beat)).add(moments.zw.mul(sin(beat)))
   return vec2(slope.x.mul(c).sub(slope.y.mul(s)), slope.x.mul(s).add(slope.y.mul(c)))
 }
-
-// Middle wavelength of a layer in WU, for judging when its waves get too small to draw.
-export const waveLength = tile => float(tile / 5.5)
 
 // Toward the sun from under water: the surface bends its light nearer to straight down.
 export const SUN_IN_WATER = (() => {

@@ -3,7 +3,7 @@
 // Everything in view would otherwise build its shaders inside that frame, which freezes the page
 // for seconds. The real frame says what to prepare: holdScene() keeps the renderer from drawing the
 // scene, and in `capture()` every pass that asks to draw it (the scene pass with its own target,
-// samples and outputs, a reflection...) is queued for three's compileAsync instead, in the renderer
+// samples and outputs, the shadow map...) is queued for three's compileAsync instead, in the renderer
 // state it asked in. So the pipelines built here are the very ones the frame uses.
 //
 // This prepares pipelines, geometry and textures, NOT a physically presented frame.
@@ -85,7 +85,7 @@ export function holdScene(renderer, scene) {
       cancel()
       const queued = passes = []
       drawFrame()
-      // Compiling one pass can ask for another (a mirror in the scene), so the list may grow.
+      // Compiling one pass can ask for another (the scene its shadow map), so the list may grow.
       for (let i = 0; i < queued.length && passes === queued; i += 1) await queued[i].promise
       return queued.length
     },

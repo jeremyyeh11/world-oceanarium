@@ -1,5 +1,5 @@
-// Phones and tablets get the cheaper settings (smaller shadow map drawn less often, no reflections of
-// the reef, fewer particles and occlusion samples). `?quality=high` or `?quality=lite` in the
+// Phones and tablets get the cheaper settings (smaller shadow map drawn less often, fewer
+// particles and occlusion samples). `?quality=high` or `?quality=lite` in the
 // address forces one or the other, along with the frame's own settings (lighting/quality.js).
 function liteGpu() {
   if (typeof window === 'undefined') return false

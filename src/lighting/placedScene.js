@@ -1,8 +1,8 @@
-// A reserve is drawn up to three times a frame (the surface's reflection, the sun's shadow map, the
-// picture). By itself the renderer walks all of its two to three thousand objects every time, once to
-// place them and once to look for what to draw, though most are empty groups or fish already drawn by
-// their school (components/fishBatches.js). Here both walks are done once a frame, after every animal
-// has moved and before the first drawing, and all the drawings share the result.
+// A reserve is drawn up to twice a frame (the sun's shadow map, the picture). By itself
+// the renderer walks all of its two to three thousand objects every time, once to place them and once
+// to look for what to draw, though most are empty groups or fish already drawn by their school
+// (components/fishBatches.js). Here both walks are done once a frame, after every animal has moved and
+// before the first drawing, and both drawings share the result.
 
 let placed = null
 // What stands in the scene to be drawn: everything that is more than a group, with its own children.

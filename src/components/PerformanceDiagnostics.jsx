@@ -11,7 +11,7 @@ export default function PerformanceDiagnostics({ onSample }) {
     meter.current = frame
     const gpu = createGpuTimer(gl)
     const autoReset = gl.info.autoReset
-    // Aggregate all renderer passes in the canvas frame: shadows, reflections, the scene, the effects.
+    // Aggregate all renderer passes in the canvas frame: shadows, the scene, the effects.
     gl.info.autoReset = false
     let nextQuery = 0
     const before = addEffect(() => {

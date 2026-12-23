@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { Fn, attribute, cross, dot, normalGeometry, normalLocal, normalize, positionGeometry, vec3, vec4 } from 'three/tsl'
 import { SUN_DIRECTION } from '../utils/sun.js'
-import { mirrorView } from '../utils/waterMirror.js'
 
 // Draws a whole school in one go. Each draw call costs the processor time however small the fish,
 // and a school of 218 rays is 654 of them, twice over with shadows. So once enough fish wear the
@@ -187,9 +186,7 @@ function fillBatch(group, drawn) {
     const m = mesh.matrixWorld.elements
     sphere.copy(group.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld)
     sphere.radius *= MOTION_REACH
-    // Its reflection in the surface may be in view when it is not.
-    if (!(drawn.castShadow ? shadowMayShow() : frustum.intersectsSphere(sphere))
-      && !(mirrorView.active && mirrorView.frustum.intersectsSphere(sphere))) continue
+    if (!(drawn.castShadow ? shadowMayShow() : frustum.intersectsSphere(sphere))) continue
     let at = count * STRIDE
     for (let row = 0; row < 3; row += 1) {
       array[at++] = m[row]

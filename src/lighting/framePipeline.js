@@ -52,18 +52,17 @@ export function createFramePipeline(renderer, scene, camera, most) {
     occlusionStrength: uniform(1),
     occlusionOn: uniform(1),
     bloomStrength: uniform(0),
-    bloomSurface: uniform(1),
     bloomSolid: uniform(3),
     contrast: uniform(1),
     saturation: uniform(1),
   }
 
-  // What glows: the water's surface above one brightness, solid things above a higher one, so sunlit
-  // sand stays sand. (The surface leaves no depth behind.)
+  // What glows: solid things above a brightness that leaves sunlit sand as sand. Never the water's surface,
+  // which leaves no depth behind: a glow would blur its painted tones into each other.
   const glowing = Fn(() => {
     const color = min(light.sample(uv()).rgb, vec3(GLINT_LIMIT)).toVar()
-    const from = depth.sample(uv()).r.greaterThan(0.99999).select(uniforms.bloomSurface, uniforms.bloomSolid)
-    return vec4(color.mul(smoothstep(from, from.mul(2), luminance(color))), 1)
+    const solid = depth.sample(uv()).r.lessThan(0.99999).select(1, 0)
+    return vec4(color.mul(smoothstep(uniforms.bloomSolid, uniforms.bloomSolid.mul(2), luminance(color))).mul(solid), 1)
   })
 
   const pipeline = new RenderPipeline(renderer)
@@ -116,7 +115,6 @@ export function createFramePipeline(renderer, scene, camera, most) {
     uniforms.occlusionStrength.value = contact.strength ?? 1
     // Left out, the glow's last picture is still there, and must count for nothing.
     uniforms.bloomStrength.value = glow?.active ? post.bloom?.strength ?? 0 : 0
-    uniforms.bloomSurface.value = post.bloom?.surface ?? 1
     uniforms.bloomSolid.value = post.bloom?.solid ?? 3
     uniforms.contrast.value = post.contrast ?? 1
     uniforms.saturation.value = post.saturation ?? 1

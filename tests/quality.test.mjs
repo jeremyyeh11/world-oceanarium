@@ -99,26 +99,25 @@ for (let i = 0; i < 5; i += 1) {
 }
 assert.equal(createGovernor(1).frame(0), 0)
 
-const often = every => (every ? 1 / every : 0)
-// Going down a list never costs more, and its lowest steps give up the reflection and most of the
-// shadow map's redraws, which neither shade nor resolution touches.
+// Going down a list never costs more, and its lowest steps give up most of the shadow map's
+// redraws, which neither shade nor resolution touches.
 for (const [tier, steps] of Object.entries(QUALITY)) {
   for (let i = 1; i < steps.length; i += 1) {
     const [above, step] = [steps[i - 1], steps[i]]
-    assert.ok(step.shadowEvery >= above.shadowEvery && often(step.mirrorEvery) <= often(above.mirrorEvery) && step.resolution <= above.resolution, `${tier} ${i}`)
+    assert.ok(step.shadowEvery >= above.shadowEvery && step.resolution <= above.resolution, `${tier} ${i}`)
   }
-  for (const step of steps.slice(-2)) assert.ok(!step.mirrorEvery && step.shadowEvery > steps[0].shadowEvery, `${tier}: lowest steps`)
+  for (const step of steps.slice(-2)) assert.ok(step.shadowEvery > steps[0].shadowEvery, `${tier}: lowest steps`)
   assert.ok(steps.at(-1).shadowEvery >= 2 * steps[0].shadowEvery, `${tier}: lowest step`)
 }
 // Only what the first step asks for gets built (framePipeline.js), so no other may ask for more.
 for (const [tier, [first, ...others]] of Object.entries(QUALITY)) {
   for (const step of others) assert.ok((first.occlusion || !step.occlusion) && (first.bloom || !step.bloom), tier)
 }
-// On a card that can, shadows and reflections keep up with the animals. The step below looks the same
+// On a card that can, shadows keep up with the animals. The step below looks the same
 // in a still picture.
 {
-  const [{ mirrorEvery, shadowEvery, ...picture }, { mirrorEvery: mirrorNext, shadowEvery: shadowNext, ...pictureNext }] = QUALITY.high
-  assert.deepEqual([mirrorEvery, shadowEvery, mirrorNext, shadowNext], [1, 1, 2, 2])
+  const [{ shadowEvery, ...picture }, { shadowEvery: shadowNext, ...pictureNext }] = QUALITY.high
+  assert.deepEqual([shadowEvery, shadowNext], [1, 2])
   assert.deepEqual(picture, pictureNext)
 }
 
@@ -143,15 +142,15 @@ for (const [tier, [first, ...others]] of Object.entries(QUALITY)) {
   lod.addLevel(mesh('far'), 50)
   lod.position.z = -80
   add(scene, new THREE.DirectionalLight())
-  const mirrored = add(scene, mesh('mirrored too'))
-  mirrored.layers.enable(5)
-  mirrored.position.z = -3
+  const elsewhere = add(scene, mesh('on another layer'))
+  elsewhere.layers.enable(5)
+  elsewhere.position.z = -3
 
   const renderer = { sortObjects: true, drawingPipeline: new StandardDrawingPipeline(), _compilationPromises: null }
   renderer.drawingPipeline.renderer = renderer
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200)
-  const mirrorCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 200)
-  mirrorCamera.layers.set(5)
+  const otherCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 200)
+  otherCamera.layers.set(5)
   let placings = 0
   const place = scene.updateMatrixWorld
   scene.updateMatrixWorld = function (...args) { placings += 1; place.apply(this, args) }
@@ -165,14 +164,14 @@ for (const [tier, [first, ...others]] of Object.entries(QUALITY)) {
     renderer.drawingPipeline.project(scene, view, 0, list, {})
     return seen
   }
-  const alone = [draw(camera), draw(mirrorCamera)]
-  assert.deepEqual(alone[0].map(([name]) => name), ['body', 'its part', 'late', 'far', 'DirectionalLight', 'mirrored too'])
-  assert.deepEqual(alone[1].map(([name]) => name), ['mirrored too'])
+  const alone = [draw(camera), draw(otherCamera)]
+  assert.deepEqual(alone[0].map(([name]) => name), ['body', 'its part', 'late', 'far', 'DirectionalLight', 'on another layer'])
+  assert.deepEqual(alone[1].map(([name]) => name), ['on another layer'])
 
   placings = 0
   placeScene(renderer, scene)
   placeScene(renderer, scene)
-  assert.deepEqual([draw(camera), draw(mirrorCamera)], alone, 'the same drawings')
+  assert.deepEqual([draw(camera), draw(otherCamera)], alone, 'the same drawings')
   assert.equal(placings, 1, 'placed once a frame')
   // Shaders are built for hidden things too, which are shown for the asking.
   renderer._compilationPromises = []

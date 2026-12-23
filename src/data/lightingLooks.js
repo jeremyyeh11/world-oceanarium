@@ -9,12 +9,13 @@
 //   density      how thick the water is
 //   heightFog    the water's colours, as wanted on the screen, and how it takes light
 //                (utils/heightFog.js waterFor)
-//   water        the surface seen from below: `sky` through the window, `sun` its hot spot
+//   water        the surface seen from below (components/WaterCeiling.jsx): `sky` through the window, `sun`
+//                its hot spot, `tones` from the sea bed's colour to the surface's, and how much `light`
+//                (0 to 1) the water keeps where no ripple catches the sun
 //   shadow       the sun shadow's centre and half-width in WU, and how much light it takes
 //   occlusion    contact shading: how far off (WU) things shade each other, and how strongly
 //   post         the finish (lighting/framePipeline.js): `contrast` and `saturation`, 1 = untouched;
-//                `bloom` the glow's strength, and how bright the water's surface and solid things
-//                must be to have any
+//                `bloom` the glow's strength, and how bright `solid` things must be to have any
 export const LIGHTING_LOOKS = {
   'open-sea': {
     key: '#e4f2ff',
@@ -23,10 +24,10 @@ export const LIGHTING_LOOKS = {
     env: { sky: '#d9f0ff', skyLight: 1.5, floor: '#0a2f70', intensity: 1 },
     density: 0.023,
     heightFog: { low: '#030f34', mid: '#0b3f8c', high: '#46a2ea', yLow: -34, yHigh: 12, reach: 38, clear: 14, loss: [1.7, 1, 0.75], seabedLight: 0.7, sunLow: '#5c86b8', glow: 0.25 },
-    water: { sky: '#d9f1ff', sun: '#ffffff' },
+    water: { sky: '#d9f1ff', sun: '#ffffff', tones: 8, light: 0.105 },
     shadow: { center: [0, -14, -30], halfSize: 70, intensity: 0.75 },
     occlusion: { radius: 3, strength: 1.1 },
-    post: { contrast: 1.06, saturation: 0.74, bloom: { strength: 0.4, surface: 0.36, solid: 1.6 } },
+    post: { contrast: 1.06, saturation: 0.74, bloom: { strength: 0.4, solid: 1.6 } },
   },
   // Jeremy on the water here (2026-10): "closer to the sea bed = darker. closer to surface = more
   // cyan", "accentuate this darkness in the background and keep the foreground lighter", and "the
@@ -38,10 +39,10 @@ export const LIGHTING_LOOKS = {
     env: { sky: '#dcf2ff', skyLight: 0.9, intensity: 1 },
     density: 0.027,
     heightFog: { low: '#051a40', mid: '#11509c', high: '#48a8ee', yLow: -22, yHigh: 9, reach: 36, clear: 24, loss: [2.3, 1.12, 0.75], seabedLight: 0.25, sunLow: '#a9bcc4', glow: 0.25 },
-    water: { sky: '#dff6ff', sun: '#fffdf0' },
+    water: { sky: '#dff6ff', sun: '#fffdf0', tones: 7, light: 0.035 },
     shadow: { center: [4, -14, -18], halfSize: 62, intensity: 0.92 },
     occlusion: { radius: 5, strength: 1.5 },
-    post: { contrast: 1.08, saturation: 0.78, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
+    post: { contrast: 1.08, saturation: 0.78, bloom: { strength: 0.35, solid: 1.6 } },
   },
   'the-shallows': {
     key: '#fff6e4',
@@ -50,9 +51,9 @@ export const LIGHTING_LOOKS = {
     env: { sky: '#f2fffb', skyLight: 0.8, floor: '#5f6a4c', intensity: 1 },
     density: 0.022,
     heightFog: { low: '#0b5a6c', mid: '#1b98a4', high: '#84e6de', yLow: -32, yHigh: 18, reach: 38, clear: 22, loss: [1.8, 0.85, 1], seabedLight: 0.85, sunLow: '#d4e8dc', glow: 0.2 },
-    water: { sky: '#f2fffa', sun: '#ffffff' },
+    water: { sky: '#f2fffa', sun: '#ffffff', tones: 8, light: 0.105 },
     shadow: { center: [0, -24, -22], halfSize: 72, intensity: 0.8 },
     occlusion: { radius: 3, strength: 1.2 },
-    post: { contrast: 1.06, saturation: 0.8, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
+    post: { contrast: 1.06, saturation: 0.8, bloom: { strength: 0.35, solid: 1.2 } },
   },
 }

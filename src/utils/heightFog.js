@@ -1,10 +1,9 @@
 import * as THREE from 'three'
 import {
-  Fn, abs, cameraPosition, dot, exp, float, mix, normalWorldGeometry, output, positionWorld, renderGroup,
-  smoothstep, uniform, vec3, vec4,
+  Fn, cameraPosition, clamp, dot, exp, float, floor, fwidth, max, min, mix, normalWorldGeometry, output,
+  positionWorld, renderGroup, sin, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { SUN_DIRECTION } from './sun.js'
-import { SURFACE_PLANE_Y } from './waterSurfaceGeometry.js'
 
 // The water itself, as a medium every reserve is seen through (docs/lighting.md). Along each line
 // of sight it does two things: it takes light away, red first and then green, and it adds its own
@@ -51,14 +50,39 @@ const heightShare = y => smoothstep(yLow, yHigh, y)
 // stands closer; how high that point lies picks the colour.
 export const waterColor = /*@__PURE__*/ Fn(([direction, distance]) => {
   const along = cameraPosition.y.add(direction.y.mul(reach).mul(exp(distance.div(reach).negate()).oneMinus())).toVar()
-  // A camera above the surface is the reflection's (utils/waterMirror.js): its line of sight really
-  // lies under the water, folded at the surface.
-  const seenAt = cameraPosition.y.greaterThan(SURFACE_PLANE_Y).select(float(SURFACE_PLANE_Y).sub(abs(along.sub(SURFACE_PLANE_Y))), along)
-  const t = heightShare(seenAt).toVar()
+  const t = heightShare(along).toVar()
   const color = mix(mix(low, mid, t), mix(mid, high, t), t)
   // Water scatters mostly forward, so it is brighter toward the sun's side.
   const towardSun = dot(direction, vec3(SUN_BELOW.x, SUN_BELOW.y, SUN_BELOW.z)).mul(0.5).add(0.5)
   return color.mul(towardSun.mul(towardSun).mul(towardSun).mul(glow).add(1))
+})
+
+// The open water along `direction` as the painted surface mirrors it (components/WaterCeiling.jsx): how
+// light it is, from 0 (`low`) to 1 (`high`). Two sine waves make the tones' edges wander, each by up to
+// this many WU.
+const WANDER = 0.7
+export const waterTone = /*@__PURE__*/ Fn(([direction]) => {
+  const wander = sin(direction.x.mul(5.3).add(direction.y.mul(9)).add(1.1)).add(sin(direction.z.mul(7.1).sub(direction.y.mul(13)).add(direction.x.mul(3.7))))
+  const towardSun = dot(direction, vec3(SUN_BELOW.x, SUN_BELOW.y, SUN_BELOW.z)).mul(0.5).add(0.5)
+  const t = heightShare(cameraPosition.y.add(direction.y.mul(reach)).add(wander.mul(WANDER)))
+  return min(t.mul(towardSun.mul(towardSun).mul(towardSun).mul(glow).add(1)), 1)
+})
+
+// The colour of such a tone, `paint` of the way (0 to 1) from an even slope to a stair of `tones` soft steps. The
+// eye tells dark tones apart more easily, so those lie closer together, and the darkest is a little lifted.
+const DARK_TONES = 0.7
+const LIFT = 0.1
+export const toneColor = /*@__PURE__*/ Fn(([tone, paint, tones]) => {
+  const even = max(tone, 1e-4).pow(DARK_TONES).toVar()
+  const x = even.mul(tones).toVar()
+  // Each step's edge is a ramp, never less than a pixel wide. Where a pixel covers several steps it gives
+  // their average, so nothing far off can flicker.
+  const wide = max(fwidth(x), paint.oneMinus(), 1e-4).toVar()
+  const from = floor(x.sub(wide.mul(0.5))).toVar()
+  const stair = from.add(clamp(x.add(wide.mul(0.5)).sub(from).sub(1).div(wide), 0, 1))
+  const stepped = mix(stair, x.sub(0.5), smoothstep(0.6, 1, wide)).div(tones.sub(1))
+  const t = mix(paint.mul(LIFT), 1, clamp(mix(even, stepped, paint), 0, 1).pow(1 / DARK_TONES)).toVar()
+  return mix(mix(low, mid, t), mix(mid, high, t), t)
 })
 
 // What is left of each colour of light after `distance` WU of water (red, green, blue). The first

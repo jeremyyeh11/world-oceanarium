@@ -115,9 +115,8 @@ function WarmScene({ environmentId, ready, paused, onPrepared }) {
         await nextFrame()
         if (stopped) return
       }
-      // Both are asked about before the first draw: shadows by the shaders, sizes by the reflection.
+      // The shaders ask about shadows before the first draw.
       markShadows(scene)
-      scene.updateMatrixWorld()
       const compiled = hold.capture(() => {
         // fiber takes the frame's delta as this timestamp less the clock's own time, which has run on
         // since it was last read: settle it first, or every useFrame gets a negative delta (the

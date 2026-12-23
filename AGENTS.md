@@ -51,6 +51,7 @@ Important paths:
 - `src/data/species.js` — species templates (incl. `tempo`), `TANKS` curation layer, biological facts
 - `src/utils/speciesLookup.js` — species/tank lookups, `creaturesForTank`, dev coherence guard
 - `docs/lighting.md` — reserve lighting: the renderer (WebGPU, WebGL 2 fallback, one set of TSL shaders), water, sun shadows, ambient occlusion, the surface seen from below, per-reserve looks (`src/data/lightingLooks.js`) and quality steps. Read before writing any shader
+- `docs/cel-look.md` — the archived cel look (tags `archive/cel-look`, `archive/cel-look-flat`): what it does and how to bring it back, for a photo mode's filters
 - `docs/tank-design.md` — the tank/assemblage model: how species map to tanks and how to edit by hand; the **new reserve checklist** (copy says *reserve*, `depthMeters`, descent scenery and signature species). Public copy calls a tank a reserve; code keeps `tank`
 - `docs/procedural/README.md` — procedural animation hub: shared asset contract, runtime drivers, motion primitives, and the creature/type index. Read before touching any rig-free animation path
 - `docs/procedural/<type>.md` — per-motion-type contract (Blender setup, vertex-paint channels, config keys, review gates). Types: `caudal-wave`, `mask-fin-row`, `bell-pulse`, `foil-flap`, `disc-wave`, `limb-step`, `pleopod-beat`

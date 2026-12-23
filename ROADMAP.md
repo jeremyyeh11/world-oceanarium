@@ -15,14 +15,21 @@ Status labels:
 
 ### Lighting redesign
 
-Status: `Current in development` — `v0.53.0-dev_2`, branch `feat/webgpu-renderer` ·
+Status: `Current in development` — `v0.53.0-dev_4`, branch `feat/painted-water` ·
 [Contract](docs/lighting.md). Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign
 on the old renderer, which was never released.
 
 - [x] Sun shadows, ambient occlusion, water surface and per-reserve looks in all three reserves.
 - [x] Move every 3D view to `WebGPURenderer` with TSL shaders and a WebGL 2 fallback, and remove the classic look.
+- [x] Try a cel look on whole reserves. Jeremy kept it for the water surface only; the rest is archived ([how to bring it back](docs/cel-look.md)).
 - [ ] Jeremy review of each reserve on a desktop and on a phone.
 - [ ] Measure frame rate on a physical phone.
+
+### Photo mode
+
+Status: `Backlog` — Jeremy (2026-12-23): "we might want to do some special filter effects next time for photo mode".
+
+- [ ] Offer the archived [cel look](docs/cel-look.md) as a filter, with its strength dial.
 
 ### Yellowfin Tuna follow-ups
 

@@ -6,32 +6,30 @@ import { LITE_GPU } from '../utils/lightingMode.js'
 //
 // All the steps of a list draw the scene in the same way (`samples`, `split`), because changing
 // that would rebuild every shader in the reserve. What they drop is the work after the scene, then
-// the scene's other drawings and resolution. Nothing may be in a step that the first one leaves out:
+// the shadow map's redraws and resolution. Nothing may be in a step that the first one leaves out:
 // framePipeline.js builds what the first asks for, once.
 //
 //   samples      multisampling. It is what keeps the coral fans and small fish clean: nothing is
 //                carried over between frames, so nothing can trail
 //   split        keep the soft light in a second buffer, so shade never dims direct sun
 //   occlusion    size against the screen, and `slices` x `steps` x 2 depth reads a pixel
-//   bloom        glow round the sun's glitter
-//   mirrorEvery  frames for each redraw of the reef and larger animals mirrored in the water's surface,
-//                which draws the scene again; 0 leaves them out
+//   bloom        glow round bright glints on solid things
 //   shadowEvery  frames for each redraw of the sun's shadow map. Animals move every frame, so a shadow
-//                or reflection redrawn less often trails them in small jerks
+//                redrawn less often trails them in small jerks
 //   resolution   the scene's size against the canvas
 export const QUALITY = {
   high: [
-    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 3, steps: 6 }, bloom: true, mirrorEvery: 1, shadowEvery: 1, resolution: 1 },
-    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 3, steps: 6 }, bloom: true, mirrorEvery: 2, shadowEvery: 2, resolution: 1 },
-    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 2, steps: 4 }, bloom: false, mirrorEvery: 2, shadowEvery: 2, resolution: 1 },
-    { samples: 4, split: true, occlusion: null, bloom: false, mirrorEvery: 0, shadowEvery: 4, resolution: 0.8 },
-    { samples: 4, split: true, occlusion: null, bloom: false, mirrorEvery: 0, shadowEvery: 6, resolution: 0.65 },
+    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 3, steps: 6 }, bloom: true, shadowEvery: 1, resolution: 1 },
+    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 3, steps: 6 }, bloom: true, shadowEvery: 2, resolution: 1 },
+    { samples: 4, split: true, occlusion: { scale: 0.5, slices: 2, steps: 4 }, bloom: false, shadowEvery: 2, resolution: 1 },
+    { samples: 4, split: true, occlusion: null, bloom: false, shadowEvery: 4, resolution: 0.8 },
+    { samples: 4, split: true, occlusion: null, bloom: false, shadowEvery: 6, resolution: 0.65 },
   ],
   lite: [
-    { samples: 4, split: false, occlusion: { scale: 0.25, slices: 2, steps: 3 }, bloom: false, mirrorEvery: 0, shadowEvery: 3, resolution: 1 },
-    { samples: 4, split: false, occlusion: null, bloom: false, mirrorEvery: 0, shadowEvery: 3, resolution: 1 },
-    { samples: 4, split: false, occlusion: null, bloom: false, mirrorEvery: 0, shadowEvery: 4, resolution: 0.8 },
-    { samples: 4, split: false, occlusion: null, bloom: false, mirrorEvery: 0, shadowEvery: 6, resolution: 0.65 },
+    { samples: 4, split: false, occlusion: { scale: 0.25, slices: 2, steps: 3 }, bloom: false, shadowEvery: 3, resolution: 1 },
+    { samples: 4, split: false, occlusion: null, bloom: false, shadowEvery: 3, resolution: 1 },
+    { samples: 4, split: false, occlusion: null, bloom: false, shadowEvery: 4, resolution: 0.8 },
+    { samples: 4, split: false, occlusion: null, bloom: false, shadowEvery: 6, resolution: 0.65 },
   ],
 }
 
@@ -45,10 +43,9 @@ export function chooseQuality(search = '', lite = LITE_GPU) {
   return { tier, forced, steps, luxury: steps[0].shadowEvery < steps[1].shadowEvery }
 }
 
-// What the step in use allows the scene's other drawings, for whoever makes them (ShadowSun in
-// SceneLighting.jsx, utils/waterMirror.js). LightingPipeline.jsx sets it and counts the frames: one
-// count for both, so that the two take turns.
-export const redraws = { frame: 0, mirrorEvery: 1, shadowEvery: 1 }
+// What the step in use allows the shadow map (ShadowSun in SceneLighting.jsx). LightingPipeline.jsx sets it
+// and counts the frames.
+export const redraws = { frame: 0, shadowEvery: 1 }
 
 // Slower than this (ms) and the visit moves down a step: 60 Hz with more than one frame in five missed.
 const SLOW = 19

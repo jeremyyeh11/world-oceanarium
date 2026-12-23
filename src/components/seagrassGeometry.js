@@ -1,13 +1,19 @@
 import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { attribute, color, mix, normalLocal, positionGeometry, positionLocal, texture, transformNormalToView, vec2, vec3 } from 'three/tsl'
+import { attribute, color, mix, normalLocal, positionGeometry, positionLocal, sin, texture, transformNormalToView, vec2, vec3 } from 'three/tsl'
 import { sandHeight, seededRandom } from '../data/landscapes.js'
+import { CEL } from '../lighting/cel.js'
+import { DrawnNodeMaterial, crisp } from '../lighting/celLight.js'
 
 // Scenery only: thin ribbon leaves, not a stocked species or a solid fish obstacle.
 // Every chunk shares one segmented plane and one material. Only the sway clock changes per frame.
 const SEGMENTS = 6
 const NOISE_SIZE = 64
 const PALETTE = ['#657b2d', '#778b35', '#526b28', '#879342', '#6b8238']
+// The cel look draws the meadow in clumps of one tone, near those of the sand and the water, with fewer and
+// broader leaves that fan out from their root.
+const CLUMPS = ['#557f58', '#6d935f']
+const DRAWN = { leaves: 4, width: 2.6, fan: 0.38 }
 
 function noiseTexture(seed) {
   const random = seededRandom(seed)
@@ -57,10 +63,23 @@ function leafGeometry() {
   return geometry
 }
 
+function drawnGrass() {
+  const material = new DrawnNodeMaterial({ side: THREE.DoubleSide })
+  material.userData.isGrass = true
+  const root = attribute('aLeaf', 'vec4')
+  const clump = sin(root.x.mul(0.55).add(sin(root.z.mul(0.4)).mul(1.5))).add(sin(root.z.mul(0.7).add(root.x.mul(0.25))))
+  material.colorNode = mix(...CLUMPS.map(hex => color(hex)), crisp(clump.toVarying(), 0))
+  // Lit as the bed it stands on, each leaf whole: a shadow falls on it where its root is, and its
+  // neighbours throw none on it.
+  material.normalNode = transformNormalToView(vec3(0, 1, 0)).toVarying().normalize()
+  material.receivedShadowPositionNode = root.xyz.add(vec3(0, root.w.add(1), 0)).toVarying()
+  return material
+}
+
 // `aLeaf` (per leaf): its root in the world (xyz) and its height (w). By the time positionNode runs,
 // positionLocal already has the leaf's instance matrix in it, so the current is added to it as is.
 function grassMaterial(config, noise, time) {
-  const material = new MeshStandardNodeMaterial({
+  const material = CEL ? drawnGrass() : new MeshStandardNodeMaterial({
     vertexColors: true, side: THREE.DoubleSide, roughness: 0.8, metalness: 0, envMapIntensity: 0.3,
   })
   const current = new THREE.Vector2(...config.current).normalize()
@@ -75,6 +94,7 @@ function grassMaterial(config, noise, time) {
   const bend = flow.mul(leaf.w).mul(flex).mul(config.bend)
   const dip = flow.length().mul(leaf.w).mul(flex).mul(height).mul(config.bend * 0.12)
   material.positionNode = positionLocal.add(vec3(bend.x, dip.negate(), bend.y))
+  if (CEL) return material
   // A meadow is lit as a whole, not blade by blade: leaves shade mostly like the bed they stand on,
   // the same on both faces, with enough of their own turn left to tell them apart.
   material.normalNode = transformNormalToView(mix(normalLocal, vec3(0, 1, 0), 0.68)).toVarying().normalize()
@@ -121,7 +141,7 @@ export function createSeagrass(landscape, rocks, time) {
         if (!chunks.has(key)) chunks.set(key, [])
         const leaves = chunks.get(key)
         const shootHeight = THREE.MathUtils.lerp(...config.height, random())
-        const count = 4 + Math.floor(random() * 4)
+        const count = CEL ? DRAWN.leaves : 4 + Math.floor(random() * 4)
         for (let leaf = 0; leaf < count; leaf++) {
           const lx = x + (random() - 0.5) * 0.28
           const lz = z + (random() - 0.5) * 0.28
@@ -130,6 +150,7 @@ export function createSeagrass(landscape, rocks, time) {
             height: shootHeight * (0.6 + random() * 0.4),
             width: THREE.MathUtils.lerp(...config.width, random()),
             yaw: random() * Math.PI * 2,
+            lean: CEL ? (random() * 2 - 1) * DRAWN.fan : 0,
             color: PALETTE[Math.floor(random() * PALETTE.length)],
           })
         }
@@ -150,19 +171,21 @@ export function createSeagrass(landscape, rocks, time) {
     for (let i = 0; i < leaves.length; i++) {
       const leaf = leaves[i]
       dummy.position.set(leaf.x, leaf.y, leaf.z)
-      dummy.rotation.set(0, leaf.yaw, 0)
-      dummy.scale.set(leaf.width, leaf.height, 1)
+      dummy.rotation.set(0, leaf.yaw, leaf.lean, 'YXZ')
+      dummy.scale.set(CEL ? leaf.width * DRAWN.width : leaf.width, leaf.height, 1)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
-      mesh.setColorAt(i, color.set(leaf.color))
+      if (!CEL) mesh.setColorAt(i, color.set(leaf.color))
     }
     mesh.instanceMatrix.needsUpdate = true
-    mesh.instanceColor.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     mesh.computeBoundingSphere()
     // Vertex displacement is invisible to Three's culling: include the furthest tip swing.
     mesh.boundingSphere.radius += config.height[1] * config.bend * 1.8
     // Leaves are soft decoration; keep picking/follow selection on the animals behind them.
     mesh.raycast = () => {}
+    // Each drawn leaf would throw a crumb of shade on the sand.
+    if (CEL) mesh.userData.noSunShadow = true
     meshes.push(mesh)
   }
   return {

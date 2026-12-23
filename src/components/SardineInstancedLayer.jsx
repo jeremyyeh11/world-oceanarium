@@ -8,9 +8,8 @@ import { installLodDebug } from '../utils/lodDebug'
 import { getSardineInstances, getSardineLod1Instances } from './sardineInstanceRegistry'
 import { hashString } from '../utils/hash'
 import { CEL } from '../lighting/cel'
-import { flatPicture } from '../utils/flatPicture'
 import { SARDINE_MATERIAL_ROUGHNESS } from '../utils/sardineMaterials'
-import { applyFishSkin, fishSilver } from '../utils/fishSituationalLight'
+import { applyFishSkin, fishSilver, skinColour } from '../utils/fishSituationalLight'
 import { SARDINE_INSTANCE_DEBUG_GLOBAL } from '../utils/debugIdentifiers'
 
 const SARDINE_LOD1_MODEL_PATH = '/models/fish/sardine/sardine_LOD1.glb'
@@ -72,10 +71,10 @@ class SardineWiggleMaterial extends MeshStandardNodeMaterial {
   }
 }
 
-function addSardineWiggleMaterial(source, { amplitude = 0.018, frequency = 5.0, speed = 3.2 } = {}) {
+function addSardineWiggleMaterial(source, { amplitude = 0.018, frequency = 5.0, speed = 3.2 } = {}, geometry = null) {
   const material = new SardineWiggleMaterial()
   if (source) material.copy(source)
-  if (CEL) material.map = flatPicture(material.map)
+  if (CEL) material.colorNode = skinColour(material, SARDINE_LOD1_MODEL_PATH, geometry && [geometry])
   // As toNodeMaterial marks its own: still a lit surface to whoever asks.
   material.isMeshStandardMaterial = true
   material.transparent = false
@@ -115,7 +114,7 @@ function extractInstancedMeshAsset(scene, source) {
     geometry,
     material: addSardineWiggleMaterial(sourceMesh.material, source === 'sardine-lod1-glb'
       ? { amplitude: 0.024, frequency: 5.6, speed: 3.4 }
-      : { amplitude: 0.012, frequency: 4.2, speed: 2.8 }),
+      : { amplitude: 0.012, frequency: 4.2, speed: 2.8 }, geometry),
     source,
   }
 }

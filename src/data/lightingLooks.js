@@ -35,7 +35,7 @@ const LOOKS = {
       sunIntensity: 6,
       heightFog: { clear: 18 },
       settings: {
-        shade: 0.3, softSpread: 0.3, softLight: 1.4, wash: 0.5, sunMid: 0.32, sunFull: 0.5, tones: 3.3, pictureColour: 0.7,
+        animalTone: 0.9, shade: 0.3, softSpread: 0.3, softLight: 1.4, wash: 0.5, sunMid: 0.32, sunFull: 0.5, tones: 3.3, pictureColour: 0.7,
         ripples: 0.5, hazeSteps: 5, shafts: 0.25,
       },
     },
@@ -62,9 +62,9 @@ const LOOKS = {
       exposure: 1.3,
       heightFog: { clear: 40 },
       settings: {
-        softSpread: 0.12, softLight: 1.1, wash: 0.62, sunEdge: 0.12, shadowEdge: 0.4, sunMid: 0.5, tones: 6,
-        coralTone: 0.56, coralColour: 1.4, rockTone: 0.78, rockWarm: 1.4, rockTurf: 0,
-        waterTones: 7, ripples: 0.4, hazeSteps: 4, hazeWave: 0.15,
+        animalTone: 0.62, softSpread: 0.12, softLight: 1.1, wash: 0.62, sunEdge: 0.12, sunMid: 0.48, tones: 6,
+        coralTone: 0.56, coralColour: 1.4, rockTone: 0.47, sandTone: 0.3,
+        waterTones: 7, ripples: 0.4,
       },
     },
   },
@@ -82,8 +82,8 @@ const LOOKS = {
     cel: {
       heightFog: { clear: 30 },
       settings: {
-        shade: 0.3, softSpread: 0.3, softLight: 1.15, wash: 0.28, washFloor: 0.07, sunMid: 0.42, sunFull: 0.63, tones: 5, pictureColour: 1,
-        rockTone: 1.3, sandTone: 0.72, ripples: 0.4, hazeSteps: 5,
+        animalTone: 0.8, shade: 0.3, softSpread: 0.3, softLight: 1.15, wash: 0.28, washFloor: 0.11, sunMid: 0.42, sunFull: 0.63, tones: 5, pictureColour: 1,
+        rockTone: 1.3, shadowHigh: 8, shadowPale: 0.75, ripples: 0.4,
       },
     },
   },

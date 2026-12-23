@@ -89,7 +89,7 @@ const celSurface = ({ time, offset, sky, sun }) => Fn(() => {
     slope.addAssign(waveSlope(p.add(slope.mul(layer.tile * 0.35)), time.mul(cel.rippleSpeed), layer).mul(cel.ripples.mul(layer.slope)))
   }
   // Far off they would crowd into thin lines, so the sea calms down toward the horizon.
-  slope.mulAssign(smoothstep(50, 150, range).oneMinus())
+  slope.mulAssign(smoothstep(35, 110, range).oneMinus())
   const n = normalize(vec3(slope.x, -1, slope.y)).toVar()
 
   // The mirror, the light its ripples catch, and the haze in front of it are all worked out as how

@@ -1,9 +1,9 @@
 import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { Fn, float, floor, reference, renderGroup, texture, uniform, vec2, vec3 } from 'three/tsl'
-import { CEL, wearSettings } from '../lighting/cel'
-import { softTones, useCelLights } from '../lighting/celLight'
+import { Fn, If, float, floor, mix, property, reference, renderGroup, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { CEL, cel, wearSettings } from '../lighting/cel'
+import { crisp, softTones, useCelLights } from '../lighting/celLight'
 import { redraws } from '../lighting/quality'
 import { celCaustics, sunCaustics } from '../utils/caustics'
 import { sunThroughWater, waterBackgroundNode, waterFogNode, waterFor } from '../utils/heightFog'
@@ -100,28 +100,46 @@ function paintEnvironment(map, skyAt) {
   map.needsPMREMUpdate = true
 }
 
+// The cel look tells shadows apart by how far up their thrower is (cel.shadowHigh): scattered light fills in
+// those of a school high over the sand, while an animal close to it keeps a dark one. softShadow then
+// gives the near throwers' shadow alone, and leaves here the sun that the high ones let by.
+const farLight = property('float', 'farLight')
+// Where the shadow map begins and ends, WU from the sun.
+const SHADOW_DEPTH = [10, 230]
+const FEW_READS = LITE_GPU && !CEL
+
 // How the shadow map is read: a smooth tent over neighbouring texels, so an edge is soft and holds
 // still. (three's own filter scatters five reads by screen position, which leaves grain.)
-// 9 hardware-filtered reads span 5 texels; phones take 4 over 3.
+// 9 hardware-filtered reads span 5 texels; phones take 4 over 3, but not in the cel look, whose clean cut
+// would show the texels as teeth.
 const softShadow = /*@__PURE__*/ Fn(({ depthTexture, shadowCoord, shadow }) => {
   const size = reference('mapSize', 'vec2', shadow).setGroup(renderGroup)
   const at = shadowCoord.xy.mul(size).toVar()
   const corner = floor(at.add(0.5)).toVar()
   const s = at.add(0.5).sub(corner).toVar()
   const origin = corner.sub(0.5).toVar()
-  const [weights, offsets, total] = LITE_GPU
+  const [weights, offsets, total] = FEW_READS
     ? [[s.mul(-2).add(3), s.mul(2).add(1)], w => [s.oneMinus().add(1).div(w[0]).sub(1), s.div(w[1]).add(1)], 16]
     : [[s.mul(-3).add(4), vec2(7), s.mul(3).add(1)], w => [s.mul(-2).add(3).div(w[0]).sub(2), s.add(3).div(7), s.div(w[2]).add(2)], 144]
   const w = weights.map(weight => weight.toVar())
   const o = offsets(w).map(offset => offset.toVar())
-  let sum = float(0)
-  for (let j = 0; j < w.length; j += 1) {
-    for (let i = 0; i < w.length; i += 1) {
-      const lit = texture(depthTexture, origin.add(vec2(o[i].x, o[j].y)).div(size)).compare(shadowCoord.z)
-      sum = sum.add(lit.mul(w[i].x).mul(w[j].y))
+  const lightAt = z => {
+    let sum = float(0)
+    for (let j = 0; j < w.length; j += 1) {
+      for (let i = 0; i < w.length; i += 1) {
+        const lit = texture(depthTexture, origin.add(vec2(o[i].x, o[j].y)).div(size)).compare(z)
+        sum = sum.add(lit.mul(w[i].x).mul(w[j].y))
+      }
     }
+    return sum.div(total)
   }
-  return sum.div(total)
+  if (!CEL) return lightAt(shadowCoord.z)
+  const light = lightAt(shadowCoord.z).toVar()
+  If(cel.shadowHigh.lessThan(SHADOW_DEPTH[1]), () => {
+    farLight.assign(lightAt(shadowCoord.z.sub(cel.shadowHigh.div(SHADOW_DEPTH[1] - SHADOW_DEPTH[0]))))
+    light.addAssign(farLight.oneMinus())
+  })
+  return light
 })
 
 // The sun with real shadows, stood off far enough that its shadow camera covers the reserve's
@@ -129,6 +147,9 @@ const softShadow = /*@__PURE__*/ Fn(({ depthTexture, shadowCoord, shadow }) => {
 // still. It is redrawn as often as the quality step says (lighting/quality.js).
 const SUN_DISTANCE = 110
 const SHADOW_MAP_SIZE = LITE_GPU ? 1024 : 2048
+// WU off a surface at which its shadow is read in the cel look, so that a rock lit from the side does
+// not shade itself in teeth along a clean edge.
+const CLEAN_BIAS = 0.3
 
 // The cel look's lamp where there is no such sun.
 const LAMP = 5
@@ -143,8 +164,12 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
       .onRenderUpdate((frame, self) => { self.value.copy(light.color).multiplyScalar(light.intensity) })
     if (CEL) {
       // Kept apart for the cel model (lighting/celLight.js), which gives the bare shadow a crisp edge.
-      light.colorNode = vec3(1)
-      light.userData.cel = { colour: strength.mul(sunThroughWater), caustics: celCaustics(caustics) }
+      light.colorNode = Fn(() => {
+        farLight.assign(1)
+        return vec3(1)
+      })()
+      const pale = mix(cel.shadowPale, 1, crisp(farLight, cel.shadowEdge))
+      light.userData.cel = { colour: strength.mul(sunThroughWater).mul(pale), caustics: celCaustics(caustics) }
     } else light.colorNode = strength.mul(sunCaustics(caustics)).mul(sunThroughWater)
     light.castShadow = true
     light.shadow.filterNode = softShadow
@@ -163,9 +188,9 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
     sun.target.position.set(...center)
     sun.position.copy(SUN_DIRECTION).multiplyScalar(SUN_DISTANCE).add(sun.target.position)
     const { camera } = sun.shadow
-    Object.assign(camera, { left: -halfSize, right: halfSize, top: halfSize, bottom: -halfSize, near: 10, far: 230 })
+    Object.assign(camera, { left: -halfSize, right: halfSize, top: halfSize, bottom: -halfSize, near: SHADOW_DEPTH[0], far: SHADOW_DEPTH[1] })
     camera.updateProjectionMatrix()
-    Object.assign(sun.shadow, { intensity: CEL ? 1 : shadow.intensity, bias: -0.0006, normalBias: 0.09, needsUpdate: true })
+    Object.assign(sun.shadow, { intensity: CEL ? 1 : shadow.intensity, bias: -0.0006, normalBias: CEL ? CLEAN_BIAS : 0.09, needsUpdate: true })
   }, [sun, shadow])
 
   useEffect(() => {

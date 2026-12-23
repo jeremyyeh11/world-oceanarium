@@ -1,12 +1,12 @@
 import * as THREE from 'three'
 import {
-  Fn, Loop, abs, dot, float, floor, fract, materialColor, materialOpacity, max, mix, normalView, output,
+  Fn, Loop, abs, dot, float, floor, fract, materialOpacity, max, mix, normalView, output,
   positionGeometry, positionViewDirection, pow, uniform, vec3, vec4,
 } from 'three/tsl'
 import { CEL } from '../lighting/cel.js'
 import { createFishMotion } from '../utils/fishMotionNodes.js'
-import { applyFishSkin, fishFlatness, fishSilver } from '../utils/fishSituationalLight.js'
-import { flatPicture } from '../utils/flatPicture.js'
+import { applyFishSkin, fishSilver, skinColour } from '../utils/fishSituationalLight.js'
+import { wearing } from '../utils/flatPicture.js'
 import { installLodDebug } from '../utils/lodDebug.js'
 import { toNodeMaterial } from '../utils/nodeMaterial.js'
 import { SARDINE_MATERIAL_ROUGHNESS } from '../utils/sardineMaterials.js'
@@ -67,9 +67,9 @@ const fbm = Fn(([point]) => {
 // Per-fish surface variation (`model.surfaceVariation`), so a tight school of one texture doesn't
 // read as copies: a soft noise over the texture, fixed to the undeformed body so it bends with the
 // skin and offset per fish, then that fish's own brightness, saturation and warm/cool tint.
-function variedColor({ noise: strength = 0.2, noiseScale = 3 }, noiseOffset, adjust) {
+function variedColor(skin, { noise: strength = 0.2, noiseScale = 3 }, noiseOffset, adjust) {
   return Fn(() => {
-    const base = materialColor.toVar()
+    const base = skin.toVar()
     // The three octaves' weights sum to 0.875: keep the multiplier centred on 1. The cel look's flat
     // tones would break up on it, so there a fish differs from its neighbour as a whole.
     const mottle = CEL ? float(1) : fbm(positionGeometry.mul(noiseScale).add(noiseOffset)).mul(2 / 0.875).sub(1).mul(strength).add(1)
@@ -85,7 +85,6 @@ function variedColor({ noise: strength = 0.2, noiseScale = 3 }, noiseOffset, adj
 // instance attributes.
 function buildMaterial(source, spec, { faded = false, batchPosition = null } = {}) {
   const material = toNodeMaterial(source)
-  if (CEL && material.map) material.map = flatPicture(material.map, spec.flatness)
   // Every fish renders opaque. A model can opt into keeping its alpha-blended materials (the
   // emperor angelfish's fins) see-through with `model.alphaBlend`, and into cutting them at
   // `model.alphaTest` (with blending, that only drops the fully clear texels).
@@ -97,11 +96,12 @@ function buildMaterial(source, spec, { faded = false, batchPosition = null } = {
   if (source.name?.toLowerCase() === 'sardine') material.roughness = SARDINE_MATERIAL_ROUGHNESS
   if (batchPosition) material.positionNode = batchPosition
   else if (spec.motion) material.positionNode = spec.motion.positionNode
+  const skin = skinColour(material, spec.path, spec.worn)
   if (spec.variation) {
     material.colorNode = batchPosition
-      ? variedColor(spec.variation, batchNoiseOffset, batchAdjust)
-      : variedColor(spec.variation, fishNoiseOffset, fishAdjust)
-  }
+      ? variedColor(skin, spec.variation, batchNoiseOffset, batchAdjust)
+      : variedColor(skin, spec.variation, fishNoiseOffset, fishAdjust)
+  } else if (CEL) material.colorNode = skin
   if (faded || spec.blends) material.opacityNode = materialOpacity.mul(fishOpacity)
   if (material.isMeshStandardMaterial) applyFishSkin(material, spec.silver)
   if (spec.rim) {
@@ -116,8 +116,8 @@ function buildMaterial(source, spec, { faded = false, batchPosition = null } = {
 function entryFor(source, spec) {
   let variants = library.get(source)
   if (!variants) library.set(source, variants = new Map())
-  const { motion, blends, alphaTest, variation, silver, flatness, rim, lodLevel } = spec
-  const key = JSON.stringify([motion?.key ?? null, blends, alphaTest, variation && [variation.noise, variation.noiseScale], silver, flatness, rim, lodLevel])
+  const { motion, blends, alphaTest, variation, silver, rim, lodLevel } = spec
+  const key = JSON.stringify([motion?.key ?? null, blends, alphaTest, variation && [variation.noise, variation.noiseScale], silver, rim, lodLevel])
   let entry = variants.get(key)
   if (!entry) variants.set(key, entry = { source, key, spec, opaque: buildMaterial(source, spec), faded: null, batched: null, users: 0, parked: null })
   return entry
@@ -177,7 +177,6 @@ export function dressFish(root, model, { rim = null, lodLevel = null, noiseOffse
   const look = { opacity: 1, noiseOffset: noiseOffset ?? new THREE.Vector3(), adjust: adjust ?? new THREE.Vector3(1, 1, 0) }
   const config = model?.proceduralAnimation ?? null
   const silver = fishSilver(model?.path)
-  const flatness = fishFlatness(model?.path)
   const dressed = []
   let motionValues = null
   root.traverse(mesh => {
@@ -195,7 +194,8 @@ export function dressFish(root, model, { rim = null, lodLevel = null, noiseOffse
         alphaTest: model?.alphaTest ?? null,
         variation: model?.surfaceVariation ?? null,
         silver,
-        flatness,
+        path: model?.path,
+        worn: CEL ? wearing(root, source.map) : null,
         rim,
         lodLevel,
       })

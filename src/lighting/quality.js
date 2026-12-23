@@ -1,5 +1,5 @@
 import { LITE_GPU } from '../utils/lightingMode.js'
-import { CEL, cel } from './cel.js'
+import { CEL } from './cel.js'
 
 // How much the frame pipeline does (docs/lighting.md): a list of steps for each kind of graphics
 // card, dearest first. A visit starts on the first, and a governor moves down while frames run long.
@@ -36,19 +36,24 @@ export const QUALITY = {
   ],
 }
 
-// The cel look has no glow, and by default no contact shade, so a step that only drops those would be a
-// wait for nothing. Its contour lines cost little and stay in every step.
-const withoutEmptySteps = steps => steps.filter((step, i) => !i
-  || ['mirrorEvery', 'shadowEvery', 'resolution'].some(key => step[key] !== steps[i - 1][key]))
+// The cel look draws the scene and its shadows, and nothing else.
+const plain = (shadowEvery, resolution = 1) => ({
+  samples: 4, split: false, occlusion: null, bloom: false, mirrorEvery: 0, shadowEvery, resolution,
+})
+export const CEL_QUALITY = {
+  high: [plain(1), plain(2, 0.8), plain(3, 0.65)],
+  lite: [plain(1), plain(2), plain(2, 0.8), plain(3, 0.65)],
+}
 
 // `search`: the page's query string.
-export function chooseQuality(search = '', lite = LITE_GPU, plain = CEL && cel.contact.value === 0) {
+export function chooseQuality(search = '', lite = LITE_GPU, lists = CEL ? CEL_QUALITY : QUALITY) {
   const asked = new URLSearchParams(search).get('quality')
-  const forced = Object.hasOwn(QUALITY, asked ?? '')
+  const forced = Object.hasOwn(lists, asked ?? '')
   const tier = forced ? asked : lite ? 'lite' : 'high'
-  const all = QUALITY[tier]
+  const steps = lists[tier]
+  const [first, next] = steps
   // The first step is a luxury if it only redraws more often than the next.
-  return { tier, forced, steps: plain ? withoutEmptySteps(all) : all, luxury: all[0].shadowEvery < all[1].shadowEvery }
+  return { tier, forced, steps, luxury: first.shadowEvery < next.shadowEvery && first.resolution === next.resolution }
 }
 
 // What the step in use allows the scene's other drawings, for whoever makes them (ShadowSun in

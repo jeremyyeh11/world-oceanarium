@@ -97,7 +97,7 @@ export const waterTone = /*@__PURE__*/ Fn(([direction, share]) => {
 // tones apart more easily, so those lie closer together.
 const DARK_TONES = 0.7
 export const toneColor = /*@__PURE__*/ Fn(([tone, soft]) => {
-  const level = steps(max(tone, 1e-4).pow(DARK_TONES).mul(cel.waterTones), max(soft, cel.waterToneSoft)).div(cel.waterTones.sub(1))
+  const level = steps(max(tone, 1e-4).pow(DARK_TONES).mul(cel.waterTones), soft).div(cel.waterTones.sub(1))
   const t = mix(cel.waterDeep, 1, clamp(level, 0, 1).pow(1 / DARK_TONES)).toVar()
   return mix(mix(low, mid, t), mix(mid, high, t), t)
 })
@@ -108,27 +108,41 @@ export const toneColor = /*@__PURE__*/ Fn(([tone, soft]) => {
 const isAlive = ({ userData, material }) => userData.fishLook || userData.capacity || material?.userData?.wiggle || material?.userData?.isCoral
 const smoothHaze = uniform(0).onObjectUpdate(({ object }) => (object && isAlive(object) ? 1 : 0))
 
+// Where a thing stands in the water. An edge of haze across a stone looks like a fold in it, so each rock
+// has the haze, and the sunlight, of one point (`standsAtNode` of its material): the farther rock is the paler
+// sheet, and as the camera moves a whole sheet changes slowly.
+const isSheet = material => Boolean(material?.standsAtNode)
+const standsAt = /*@__PURE__*/ Fn(({ material }) => material?.standsAtNode ?? positionWorld)()
+
 // What the haze leaves, the same for all three colours before each takes its own loss. A little left
 // shows more than a little lost, so the far layers lie closer together.
 const FAR_LAYERS = 0.65
+// The first of them has no edge: close by, it would slide over the sand with every move of the camera.
+const FIRST_LAYER = [0.6, 0.8]
 const celTransmittance = /*@__PURE__*/ Fn(([distance]) => {
   const depth = density.mul(distance).mul(distance).div(distance.add(clear))
   const clean = exp(depth.negate()).mul(smoothstep(VANISH[0], VANISH[1], distance).oneMinus()).toVar()
   const p = positionWorld
   const wander = sin(p.x.mul(0.19).add(sin(p.z.mul(0.13)).mul(1.7))).add(sin(p.z.mul(0.23).add(p.x.mul(0.07)))).mul(0.5)
   const layer = clean.pow(FAR_LAYERS).oneMinus().mul(cel.hazeSteps).add(wander.mul(cel.hazeWave))
-  const stepped = clamp(steps(layer, cel.hazeSoft).div(cel.hazeSteps.sub(1)), 0, 1).oneMinus().pow(1 / FAR_LAYERS)
-  return exp(loss.mul(log(max(mix(stepped, clean, smoothHaze), 1e-5))))
+  const stepped = clamp(steps(layer, 0).div(cel.hazeSteps.sub(1)), 0, 1).oneMinus().pow(1 / FAR_LAYERS)
+  return exp(loss.mul(log(max(mix(stepped, clean, max(smoothHaze, smoothstep(FIRST_LAYER[0], FIRST_LAYER[1], clean))), 1e-5))))
 })
 
+// The same for a rock, which keeps its own colour until it stands well back.
+const sheetTransmittance = distance => smoothTransmittance(distance.mul(smoothstep(clear.mul(0.4), clear.mul(1.6), distance)))
+
 // The water in front of a thing. Over the sea bed its tones have edges too, as contours of the ground.
-// Over all else they flow into each other, or things would look made of glass, until in the last
-// layer of haze they are the open water's own.
-const celHaze = /*@__PURE__*/ Fn(([direction, distance, left]) => {
+// Over an animal or coral they flow into each other, and a rock has one tone, or things would look made of
+// glass, until in the last layer of haze they are the open water's own.
+const celHaze = /*@__PURE__*/ Fn(([direction, distance, left], { material }) => {
   const lost = left.g.oneMinus().toVar()
   const share = mix(exp(distance.div(reach).negate()).oneMinus(), 1, smoothstep(0.5, 0.95, lost))
+  const gone = smoothstep(0.95, 0.999, lost).toVar()
+  const tone = waterTone(direction, share)
+  if (isSheet(material)) return toneColor(mix(tone, waterTone(positionWorld.sub(cameraPosition).normalize(), 1), gone), gone.oneMinus())
   const ground = smoothstep(0.6, 0.8, normalWorldGeometry.y).mul(smoothHaze.oneMinus())
-  return toneColor(waterTone(direction, share), max(smoothstep(0.95, 0.999, lost), max(ground, cel.hazeOnThings.mul(smoothHaze.oneMinus()))).oneMinus())
+  return toneColor(tone, max(gone, ground).oneMinus())
 })
 
 export const waterTransmittance = CEL ? celTransmittance : smoothTransmittance
@@ -137,13 +151,13 @@ export const waterTransmittance = CEL ? celTransmittance : smoothTransmittance
 // Less daylight gets down to the sea bed; that shadow gathers with distance, so the foreground keeps
 // its light. The frame's soft light (lighting/framePipeline.js) takes the same share.
 export const surfaceShare = /*@__PURE__*/ Fn(([left]) => (
-  mix(1, mix(seabedLight, 1, heightShare(positionWorld.y)), left.g.oneMinus()).mul(left)
+  mix(1, mix(seabedLight, 1, heightShare(standsAt.y)), left.g.oneMinus()).mul(left)
 ))
 
-export const waterFogNode = /*@__PURE__*/ Fn(() => {
-  const sight = positionWorld.sub(cameraPosition).toVar()
+export const waterFogNode = /*@__PURE__*/ Fn(({ material }) => {
+  const sight = standsAt.sub(cameraPosition).toVar()
   const distance = sight.length().max(1e-3).toVar()
-  const left = waterTransmittance(distance).toVar()
+  const left = (isSheet(material) ? sheetTransmittance : waterTransmittance)(distance).toVar()
   const water = CEL ? celHaze(sight.div(distance), distance, left) : waterColor(sight.div(distance), distance)
   return vec4(output.rgb.mul(surfaceShare(left)).add(water.mul(left.oneMinus())), output.a)
 })()
@@ -154,7 +168,7 @@ export const waterBackgroundNode = /*@__PURE__*/ Fn(() => {
 })()
 
 // The sunlight that gets down to the lit point, for the sun's colorNode.
-export const sunThroughWater = /*@__PURE__*/ Fn(() => mix(vec3(sunLow), vec3(1), heightShare(positionWorld.y)))()
+export const sunThroughWater = /*@__PURE__*/ Fn(() => mix(vec3(sunLow), vec3(1), heightShare(standsAt.y)))()
 
 // ACES (three's own fit) backwards, so the water can be given as the colour wanted on the screen.
 const ACES_IN = new THREE.Matrix3().set(0.59719, 0.35458, 0.04823, 0.076, 0.90834, 0.01566, 0.0284, 0.13383, 0.83777).invert()

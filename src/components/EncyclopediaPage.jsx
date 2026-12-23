@@ -8,8 +8,8 @@ import { BIOMES, SPECIES, WORLD_UNIT_METERS } from '../data/species'
 import { APP_VERSION_SHORT_LABEL } from '../version'
 import { CEL } from '../lighting/cel'
 import { paintCoral } from '../utils/coralPaint'
-import { applyFishSkin, fishFlatness, fishSilver } from '../utils/fishSituationalLight'
-import { flatPicture } from '../utils/flatPicture'
+import { applyFishSkin, fishSilver, skinColour } from '../utils/fishSituationalLight'
+import { wearing } from '../utils/flatPicture'
 import { toNodeMaterial } from '../utils/nodeMaterial'
 import { speciesForLifeStage, speciesForSex } from '../utils/speciesLookup'
 import { addSwayAttributes, applyCoralSway, useSwayClock } from '../utils/coralSway'
@@ -712,7 +712,7 @@ function prepareAtlasModelScene(sourceScene, model) {
       // The cel look paints skins and corals as it does in the tank. What never swims is a coral or a clam.
       if (CEL && !model?.proceduralAnimation) paintCoral(nextMaterial)
       else if (CEL) {
-        nextMaterial.map = flatPicture(nextMaterial.map, fishFlatness(model.path))
+        nextMaterial.colorNode = skinColour(nextMaterial, model.path, wearing(sourceScene, material.map))
         applyFishSkin(nextMaterial, fishSilver(model.path))
       }
       nextMaterial.needsUpdate = true

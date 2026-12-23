@@ -13,26 +13,35 @@ smooth look, whose shaders are as they were (`CEL` is read as a shader is built)
 describes the smooth look; what the cel look does otherwise:
 
 - **Settings** — `src/lighting/cel.js`, one line each with its meaning and range. All are uniforms.
-  `?cel=rockTone:0.8,outline:0` tries values without a rebuild, and also takes the names in
+  `?cel=rockTone:0.8,sandTone:0.6` tries values without a rebuild, and also takes the names in
   `LOOK_SETTINGS` (`src/data/lightingLooks.js`) for a reserve's own numbers and colours
   (`waterLow:0x051a40`). A reserve keeps its own under `cel` in its look, those from `cel.js` under
-  `cel.settings`. `contact` alone is the same for every reserve: whether it is 0 decides what is built.
+  `cel.settings`.
 - **Surfaces** — `src/lighting/celLight.js` takes the place of three's lighting model for every standard
   material: the sun in three bands, shade in three tones (up, level, down) taken from the painted
-  environment, one hard glint. A thrown shadow and a side turned away are the same band. `crisp()` is
-  the edge to use everywhere: one pixel wide, from `fwidth`.
-- **Pictures** — `src/utils/flatPicture.js` smooths a photo as it loads (about 30 ms each), and
-  `fewTones()` cuts it into steps of brightness. How far, per species: `fishFlatness()` in
-  `fishSituationalLight.js`; corals: `src/utils/coralPaint.js`. Rock and sand are painted from their
-  place in the world, not from photos (`sceneryMaterials.js`).
-- **Water** — `heightFog.js` cuts the open water into tones and the haze into layers. Haze on animals and
-  corals stays smooth: they would flash as they cross from one layer to the next.
+  environment, and no shine. A thrown shadow and a side turned away are the same band. `crisp()` is
+  the edge to use everywhere: one pixel wide, from `fwidth`. Sea fans and seagrass take only part of a
+  thrown shadow, and each leaf of grass takes it whole and gently, so a turtle passing over does not
+  make the meadow flash.
+- **Pictures** — `src/utils/flatPicture.js` keeps the part of a photo that a model wears and smooths it as
+  it loads (about 10 to 60 ms each). An animal's photo only says where its tones lie; the flat colours are
+  given per species in `SKIN_BY_MODEL` (`fishSituationalLight.js`). Where the photo shows a marking badly
+  (shine over a tuna's dark back, bars that fade), `paint` there draws it as a shape. Species not listed
+  keep the photo's colours in steps of brightness. Far animals use smaller copies of the picture, so they
+  turn into a few broad patches. A coral is one colour, never paler than the animals; fans, brain corals
+  and clams get two or three tones of it (`src/utils/coralPaint.js`). Rock and sand are painted from
+  their place in the world, not from photos (`sceneryMaterials.js`).
+- **Water** — `heightFog.js` cuts the open water into tones and the haze over the sand into layers. Haze on
+  animals and corals stays smooth: they would flash as they cross from one layer to the next. The first
+  layer has no edge, which would slide over the near sand as the camera moves. A rock takes its haze and
+  sunlight from one point a little above its middle (`standsAt`, set in `landscapeRocks.js`), so it is one
+  clean sheet.
+- **Shadows** — the shadow of a thrower more than `shadowHigh` WU up is pale (`SceneLighting.jsx`), so the
+  ray school does not break up the sand while a turtle near it keeps a dark one.
+- **Seagrass** — clumps of one tone with fewer, broader leaves that throw no shadow (`seagrassGeometry.js`).
 - **Surface, shafts, specks** — a few broad ripples, no mirrored reef; two slices of flat blades; fewer,
   flat specks.
-- **Frame** — contour lines (`src/lighting/outline.js`) in place of contact shade and glow. The scene
-  pass's second buffer holds how near things are, not soft light. A solid thing gets a line if it
-  writes depth and is not see-through; fans, grass (by its mesh name) and the sea bed (the one mesh of two
-  materials) get none.
+- **Frame** — no contact shade, no glow and no second buffer.
 
 ## Changing a reserve
 
@@ -116,8 +125,9 @@ frames drawn behind the loading screen. It tries one step back up after half a m
 frames, and stops trying once a climb does not last. If the lowest step did not make frames at least
 10% shorter, the graphics card was not the cause and step 0 returns for good (`high`: step 1).
 
-The cel look has neither glow nor, by default, contact shade, so its lists leave out the steps that only drop
-those.
+The cel look has its own, shorter lists (`CEL_QUALITY`): only how often shadows are redrawn and the
+resolution. It starts with a redraw every frame on every card, since a clean-cut shadow that moves every
+other frame is seen to jerk. This has not been timed on a real phone.
 
 No step builds shaders: a change comes in the middle of a dive, and building them froze the picture for
 70 to 180 ms. `framePipeline.js` builds everything step 0 asks for, once, and the other steps only

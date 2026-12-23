@@ -1,15 +1,15 @@
 import * as THREE from 'three'
 import { LightingModel, LightsNode, Lighting, MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import {
-  Fn, diffuseColor, dot, faceDirection, float, floor, fract, fwidth, max, metalness, min, mix, normalView, normalViewGeometry,
-  positionView, positionViewDirection, renderGroup, smoothstep, uniform, vec3, vec4, cameraViewMatrix,
+  Fn, cameraViewMatrix, diffuseColor, dot, faceDirection, float, floor, fract, fwidth, max, min, mix, normalView, normalViewGeometry,
+  positionView, renderGroup, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { CEL, cel } from './cel.js'
 
 // How a surface takes the light in the cel look (docs/lighting.md): the sun in three flat bands, the
-// light from all round in three flat tones, one hard glint, and nothing in between. It takes the
-// place of three's own lighting model wherever a standard material is lit (celLights below), so no
-// material asks for it.
+// light from all round in three flat tones, no shine, and nothing in between. It takes the place of
+// three's own lighting model wherever a standard material is lit (CelLightsNode below), so no material
+// asks for it.
 //
 // A shadow thrown on something and a side turned from the sun are the same band, so they join into
 // one shape. A flat facet has one angle to the sun, so it is one flat tone.
@@ -28,22 +28,27 @@ const softUp = tone('up')
 const softSide = tone('side')
 const softDown = tone('down')
 
-// A colour with its brightness pulled to a few even steps. Hue stays. Where a picture
-// is busier than the pixels can show, the steps give way to the picture's own average, or they would
-// sparkle.
-export const fewTones = /*@__PURE__*/ Fn(([colour]) => {
-  const brightest = max(colour.r, max(colour.g, colour.b)).max(1e-4).toVar()
-  const level = brightest.pow(1 / 2.2).mul(cel.tones).toVar()
+// A value from 0 to 1 pulled to `steps` + 1 even levels, with edges one pixel wide. Where a picture is
+// busier than the pixels can show, the levels give way to the picture's own average, or they would sparkle.
+export const levels = /*@__PURE__*/ Fn(([value, steps]) => {
+  const level = value.clamp().mul(steps).toVar()
   const wide = fwidth(level).toVar()
-  const part = fract(level)
-  const stepped = floor(level).add(part.sub(0.5).div(wide.max(0.02)).add(0.5).clamp())
-  const share = cel.toneShare.mul(wide.mul(1.5).oneMinus().clamp())
-  const flat = colour.mul(mix(level, stepped, share).div(cel.tones).pow(2.2).div(brightest)).toVar()
+  const stepped = floor(level).add(fract(level).sub(0.5).div(wide.max(0.0001)).add(0.5).clamp())
+  return mix(level, stepped, wide.mul(2.5).oneMinus().clamp()).div(steps)
+})
+
+// A colour with its brightness pulled to a few even steps. Hue stays.
+export const fewTones = /*@__PURE__*/ Fn(([colour, steps]) => {
+  const brightest = max(colour.r, max(colour.g, colour.b)).max(1e-4).toVar()
+  const flat = colour.mul(levels(brightest.pow(1 / 2.2), steps).pow(2.2).div(brightest)).toVar()
   return mix(vec3(dot(flat, LUMA)), flat, cel.pictureColour).max(0)
 })
 
+// How many times gentler than the edge of the shade.
+const LIT_SOFT = 4
+
 class CelLightingModel extends LightingModel {
-  // `drawn`: the material already paints itself in flat tones, and its shape is smooth.
+  // `drawn`: the material paints itself in flat tones, and its shape is smooth.
   constructor({ drawn = false } = {}) {
     super()
     this.drawn = drawn
@@ -64,13 +69,18 @@ class CelLightingModel extends LightingModel {
     // Corals (components/Landscape.jsx paintCoral) are too knobbly for two bands of sun: they have one,
     // in between.
     this.coral = material.userData.isCoral
-    // A fan, a thin sheet of round branches, is lit the same whichever way it stands, and lets much of the
-    // light through to itself and its neighbours: only part of a thrown shadow falls on it, and its shade
-    // keeps more of its own colour.
-    this.sheet = this.coral && material.alphaToCoverage
-    this.animal = Boolean(material.metalnessNode)
-    this.colour = (this.drawn || this.sheet ? diffuseColor.rgb : fewTones(diffuseColor.rgb)).toVar()
+    // Fans and seagrass let much of the light through to themselves and their neighbours: only part of a
+    // thrown shadow falls on them, and their shade keeps more of their own colour. A fan, a sheet of round
+    // branches, is lit the same whichever way it stands.
+    this.fan = this.coral && material.alphaToCoverage
+    this.thin = this.fan || material.userData.isGrass
+    // Animals and corals come in flat tones too (utils/fishSituationalLight.js, utils/coralPaint.js).
+    this.animal = material.userData.isAnimal
+    const flat = this.drawn || this.coral || this.animal
+    this.colour = (flat ? diffuseColor.rgb : fewTones(diffuseColor.rgb, cel.tones)).toVar()
     this.soft = this.drawn ? float(0.0001) : cel.facetSoft
+    // What reads its shadow at one point turns dark or light as a whole, which should not be a flash.
+    this.shadowSoft = material.receivedShadowPositionNode ? 0.7 : 0.0001
     super.start(builder)
   }
 
@@ -79,31 +89,27 @@ class CelLightingModel extends LightingModel {
     // the bare shadow here. Any other light throws none.
     const own = lightNode.light?.userData.cel
     const facing = dot(this.normal, lightDirection).toVar()
-    const open = own ? crisp(lightColor.g, cel.shadowEdge) : float(1)
-    const lit = (this.sheet ? open.mul(0.4).add(0.6) : min(crisp(facing, cel.sunEdge, this.soft), open)).toVar()
-    let full = min(crisp(facing, cel.sunFullEdge, this.soft), open).toVar()
+    let open = own ? crisp(lightColor.g, cel.shadowEdge, this.shadowSoft) : float(1)
+    if (this.thin) open = open.mul(0.4).add(0.6)
+    const lit = (this.fan ? open : min(crisp(facing, cel.sunEdge, this.soft), open)).toVar()
+    // Within the light an animal's facets part gently, or a broad flank would be a chequerboard.
+    let full = min(crisp(facing, cel.sunFullEdge, this.soft.mul(LIT_SOFT)), open).toVar()
     // On an animal far off, the brightest band is a line finer than a pixel along its back, which would
     // sparkle as it swims.
-    const near = smoothstep(25, 70, positionView.length()).oneMinus().toVar()
-    if (this.animal) full = full.mul(near)
+    if (this.animal) full = full.mul(smoothstep(25, 70, positionView.length()).oneMinus())
     const strength = (own ? own.colour : lightColor).div(Math.PI).toVar()
     let share = this.coral ? lit.mul(cel.sunMid.add(cel.sunFull).mul(0.5)) : mix(lit.mul(cel.sunMid), cel.sunFull, full)
     if (own?.caustics && !this.coral) share = share.add(own.caustics.mul(full).mul(cel.causticLight))
     reflectedLight.directDiffuse.addAssign(this.colour.mul(strength).mul(share))
-    // Glint: the part of a wet or silver skin that mirrors the sun to the eye, as one hard shape.
-    // `metalness` carries how strong it is (utils/fishSituationalLight.js).
-    const half = lightDirection.add(positionViewDirection).normalize()
-    const glint = crisp(dot(this.normal, half), cel.glintEdge).mul(lit).mul(near).mul(metalness)
-    reflectedLight.directSpecular.addAssign(strength.mul(glint).mul(cel.glint))
   }
 
   indirect({ context: { reflectedLight, ambientOcclusion } }) {
     const up = crisp(this.height, cel.softUpEdge, this.soft)
     const down = crisp(this.height.negate(), cel.softDownEdge, this.soft)
-    const own = this.sheet ? softUp : mix(mix(softSide, softUp, up), softDown, down)
+    const own = this.fan ? softUp : mix(mix(softSide, softUp, up), softDown, down)
     const light = mix(softSide, own, cel.softSpread).mul(cel.softLight).toVar()
     // Even a dark thing in shadow takes some of the water's colour, so no shadow is black.
-    const washed = mix(this.colour, vec3(dot(this.colour, LUMA).max(cel.washFloor)), this.sheet ? cel.wash.mul(0.4) : cel.wash)
+    const washed = mix(this.colour, vec3(dot(this.colour, LUMA).max(cel.washFloor)), this.thin ? cel.wash.mul(0.4) : cel.wash)
     reflectedLight.indirectDiffuse.addAssign(washed.mul(light).mul(ambientOcclusion))
   }
 }

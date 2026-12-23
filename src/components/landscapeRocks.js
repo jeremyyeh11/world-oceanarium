@@ -167,6 +167,9 @@ export function* landscapeChunkSteps(landscape, rocks, { coralHosts = false } = 
   // How far each placed rock's real top sits below its box top (rocks shrink to fit their
   // box), so a stacked tier can be dropped onto the rock it rests on.
   const topShortfall = new Map()
+  // Where each rock stands, for the haze over it (sceneryMaterials.js makeDrawnRock): a little above
+  // its middle, or a tall pillar would be as dark as the sea bed. A stack's tiers stand over the lowest one's.
+  const stands = new Map()
   for (const piece of pieces) {
     const look = pieceLook(kit, piece, rocks)
     const near = camera.distanceTo(scratchA.set(piece.x, piece.y + piece.height / 2, piece.z)) < kit.hiDetailDistance
@@ -178,6 +181,13 @@ export function* landscapeChunkSteps(landscape, rocks, { coralHosts = false } = 
     placed.computeBoundingBox()
     topShortfall.set(piece.seed, piece.top - placed.boundingBox.max.y)
     const projected = tagLodGeometry(projectUVs(placed, kit.textureTileWU, look.uvOffset), source === rocks[`rock${look.rock}_hi`] ? 0 : source === rocks[`rock${look.rock}_rubble`] ? 2 : 1)
+    const at = placed.boundingBox.getCenter(new THREE.Vector3())
+    at.y += (placed.boundingBox.max.y - at.y) / 4
+    const below = stands.get(piece.restsOn)
+    if (below) at.set(below.x, at.y, below.z)
+    stands.set(piece.seed, at)
+    const { count } = projected.attributes.position
+    projected.setAttribute('standsAt', new THREE.BufferAttribute(new Float32Array(count * 3).map((_, i) => at.getComponent(i % 3)), 3))
     const reachable = inReefReach(landscape.reefReach, piece)
     if (reachable) reefSurfaces.push(placed)
     const rock = bySeed && piece.kind !== 'rubble' ? coralRockOf(piece, bySeed) : null

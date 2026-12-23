@@ -77,7 +77,7 @@ assert.ok([output, normalView, positionViewDirection].every(node => rimNodes.inc
 outlined.release()
 // The instanced sardines share the skin, keep their wiggle and carry no glow at an LOD swap.
 const instanced = runtime.addSardineWiggleMaterial(original, { amplitude: 0.024, frequency: 5.6, speed: 3.4 })
-assert.ok(instanced.isNodeMaterial && instanced.roughnessNode && instanced.metalnessNode)
+assert.ok(instanced.isNodeMaterial && instanced.userData.isAnimal)
 assert.equal(instanced.outputNode, null)
 assert.equal(instanced.userData.wiggle.speed, 3.4)
 const calmer = runtime.addSardineWiggleMaterial(original, { amplitude: 0.012, frequency: 4.2, speed: 2.8 })

@@ -191,28 +191,25 @@ const wander = (p, size) => sin(p.x.mul(2.9 / size).add(sin(p.z.mul(2.3 / size).
   .add(sin(p.z.mul(3.3 / size).add(p.y.mul(2.1 / size)).add(sin(p.x.mul(1.7 / size)).mul(1.9)))).mul(0.5)
 
 // The photo's mean, less olive: sunlit stone reads warm against the water.
-const DRAWN_ROCK = [0.285, 0.205, 0.105]
+const DRAWN_ROCK = [0.295, 0.213, 0.115]
 
-// Limestone in beds: darker layers of uneven thickness, never quite level, and a warmer tone where
-// turf has settled on what faces up (`shade.warm`).
+// Limestone in beds: darker, cooler layers of uneven thickness, never quite level, and tops a tone
+// lighter than the walls.
 function makeDrawnRock(shade) {
   const p = positionWorld
-  const drift = wander(p, 14).toVar()
-  const beds = sin(p.y.mul(1.05).add(drift.mul(1.5))).add(sin(p.y.mul(0.43).add(drift).add(1.3)).mul(0.8))
-  const dark = crisp(beds, 0.7)
+  const drift = wander(p, 26).toVar()
+  const beds = sin(p.y.mul(1.9).add(drift.mul(1.4))).add(sin(p.y.mul(0.77).add(drift).add(1.3)).mul(0.8))
+  const dark = crisp(beds, 0.4)
+  const wall = crisp(normalWorldGeometry.y, 0.6).oneMinus()
   const grey = DRAWN_ROCK.reduce((sum, value) => sum + value) / 3
-  let stone = mix(vec3(grey), vec3(...DRAWN_ROCK), cel.rockWarm).max(0).mul(shade?.tone ?? 1).mul(cel.rockTone).mul(mix(vec3(1), vec3(0.94, 1, 1.12).mul(cel.rockBeds), dark))
-  if (shade?.warm) {
-    const top = crisp(normalWorldGeometry.y.add(wander(p, 5).mul(0.12)), 0.55)
-      .mul(crisp(p.y.add(drift.mul(3)), (shade.warm.yLow + shade.warm.yHigh) / 2))
-    stone = stone.mul(mix(vec3(1), vec3(...shade.warm.color), top.mul(cel.rockTurf)))
-  }
   const material = new DrawnNodeMaterial({ metalness: 0 })
-  material.colorNode = stone
+  material.colorNode = mix(vec3(grey), vec3(...DRAWN_ROCK), cel.rockWarm).max(0).mul(shade?.tone ?? 1).mul(cel.rockTone)
+    .mul(mix(1, cel.rockBeds, dark)).mul(mix(1, cel.rockWall, wall))
+  material.standsAtNode = attribute('standsAt', 'vec3')
   return material
 }
 
-// Sand in two tones, the darker one in the hollows, with a few ripples drawn on it up close.
+// Sand in two tones, the darker one in the hollows.
 function makeDrawnFloor(hex, landscape, rimOpacity) {
   const [sand, rim] = [{}, { transparent: true }].map(settings => new DrawnNodeMaterial(settings))
   rim.opacityNode = rimOpacity
@@ -220,12 +217,7 @@ function makeDrawnFloor(hex, landscape, rimOpacity) {
   if (landscape) {
     const p = positionWorld
     const hollow = crisp(attribute('sandGrain', 'float').add(wander(p, 9).mul(0.12)), 0).oneMinus()
-    // Combed across the swell; lines come and go in patches.
-    const across = p.z.mul(0.93).sub(p.x.mul(0.36))
-    const comb = sin(across.mul(6.5).add(wander(p, 7).mul(3.4)))
-    const near = smoothstep(10, 34, p.distance(cameraPosition)).oneMinus()
-    const lines = crisp(comb.add(wander(p.zyx, 6).mul(0.35)), 0.97).mul(near)
-    surface = surface.mul(mix(1, cel.sandHollow, hollow)).mul(mix(1, cel.sandRipple, lines))
+    surface = surface.mul(mix(1, cel.sandHollow, hollow))
   }
   for (const material of [sand, rim]) material.colorNode = surface
   return [sand, rim]

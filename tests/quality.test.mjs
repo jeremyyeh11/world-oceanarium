@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { StandardDrawingPipeline } from 'three/webgpu'
 import { placeScene, releaseScene } from '../src/lighting/placedScene.js'
-import { QUALITY, chooseQuality, createGovernor } from '../src/lighting/quality.js'
+import { CEL_QUALITY, QUALITY, chooseQuality, createGovernor } from '../src/lighting/quality.js'
 
 assert.equal(chooseQuality('', false).tier, 'high')
 assert.equal(chooseQuality('', true).tier, 'lite')
@@ -10,14 +10,15 @@ assert.deepEqual([chooseQuality('?quality=lite', false).tier, chooseQuality('?qu
 assert.equal(chooseQuality('?quality=high', true).tier, 'high')
 assert.deepEqual([chooseQuality('?quality=toString', false).tier, chooseQuality('?quality=toString', false).forced], ['high', false])
 
-// The cel look leaves out the steps that only drop what it does without; the smooth one has them all.
-assert.deepEqual(chooseQuality('', false, true).steps, [0, 1, 3, 4].map(i => QUALITY.high[i]))
-assert.deepEqual(chooseQuality('', true, true).steps, [0, 2, 3].map(i => QUALITY.lite[i]))
-assert.equal(chooseQuality('', false, false).steps, QUALITY.high)
-assert.equal(chooseQuality('', false, true).luxury, true)
+// Each look has its own steps; only one that does nothing but redraw more often is a luxury.
+assert.equal(chooseQuality('', false).steps, CEL_QUALITY.high)
+assert.equal(chooseQuality('', false, QUALITY).steps, QUALITY.high)
+assert.deepEqual([false, true].map(lite => chooseQuality('', lite).luxury), [false, true])
+assert.deepEqual([false, true].map(lite => chooseQuality('', lite, QUALITY).luxury), [true, false])
 
 // A step may only change what follows the scene: samples or buffers would rebuild every shader.
-for (const steps of Object.values(QUALITY)) {
+const EVERY_LIST = [QUALITY, CEL_QUALITY].flatMap(lists => Object.entries(lists))
+for (const [, steps] of EVERY_LIST) {
   for (const step of steps) assert.deepEqual([step.samples, step.split], [steps[0].samples, steps[0].split])
 }
 
@@ -81,13 +82,12 @@ assert.deepEqual(run(1800, step => [24, 18.5, 16.7, 14][step]), [0, 1], 'no try 
 
 // The desktop's list is one longer. Its first step asks for the most, so a card that only just cannot
 // keep up stops after it; one that needs more still gets there in under half a minute.
-const high = (seconds, frameMs) => play(createGovernor(QUALITY.high.length, chooseQuality('', false).luxury), { now: 0 }, seconds, frameMs)
+const high = (seconds, frameMs) => play(createGovernor(QUALITY.high.length, true), { now: 0 }, seconds, frameMs)
 assert.deepEqual(high(300, () => 16.7), [0], 'high: 60 Hz')
 assert.deepEqual(high(300, step => [21, 18, 16.7, 14, 12][step]), [0, 1], 'high: gives up only the extra redraws')
 assert.deepEqual(high(30, step => [40, 34, 28, 17, 14][step]), [0, 1, 2, 3], 'high: steps down until it is smooth')
 assert.deepEqual(high(120, () => 33.3), [0, 1, 2, 3, 4, 1], 'high: when nothing helps, the picture comes back, without the extra redraws')
 // Another program on the graphics card: 60 frames a second on average, but one in twenty is missed.
-assert.deepEqual([chooseQuality('', false).luxury, chooseQuality('', true).luxury], [true, false])
 assert.deepEqual(high(25, hitches(16.7, 33.3, 340)), [0, 1], 'high: a few missed frames end the extra redraws')
 assert.deepEqual(high(600, hitches(16.7, 33.3, 340)), [0, 1], 'high: and nothing else')
 assert.deepEqual(high(600, (step, now) => (step === 0 && now % 340 < 17 ? 33.3 : 16.7)), [0, 1, 0, 1], 'high: tried once more when it is quiet')
@@ -108,7 +108,7 @@ assert.equal(createGovernor(1).frame(0), 0)
 const often = every => (every ? 1 / every : 0)
 // Going down a list never costs more, and its lowest steps give up the reflection and most of the
 // shadow map's redraws, which neither shade nor resolution touches.
-for (const [tier, steps] of Object.entries(QUALITY)) {
+for (const [tier, steps] of EVERY_LIST) {
   for (let i = 1; i < steps.length; i += 1) {
     const [above, step] = [steps[i - 1], steps[i]]
     assert.ok(step.shadowEvery >= above.shadowEvery && often(step.mirrorEvery) <= often(above.mirrorEvery) && step.resolution <= above.resolution, `${tier} ${i}`)
@@ -117,7 +117,7 @@ for (const [tier, steps] of Object.entries(QUALITY)) {
   assert.ok(steps.at(-1).shadowEvery >= 2 * steps[0].shadowEvery, `${tier}: lowest step`)
 }
 // Only what the first step asks for gets built (framePipeline.js), so no other may ask for more.
-for (const [tier, [first, ...others]] of Object.entries(QUALITY)) {
+for (const [tier, [first, ...others]] of EVERY_LIST) {
   for (const step of others) assert.ok((first.occlusion || !step.occlusion) && (first.bloom || !step.bloom), tier)
 }
 // On a card that can, shadows and reflections keep up with the animals. The step below looks the same

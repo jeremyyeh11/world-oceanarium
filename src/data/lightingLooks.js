@@ -31,6 +31,14 @@ const LOOKS = {
     shadow: { center: [0, -14, -30], halfSize: 70, intensity: 0.75 },
     occlusion: { radius: 3, strength: 1.1 },
     post: { contrast: 1.06, saturation: 0.74, bloom: { strength: 0.4, surface: 0.36, solid: 1.6 } },
+    cel: {
+      sunIntensity: 6,
+      heightFog: { clear: 18 },
+      settings: {
+        shade: 0.3, softSpread: 0.3, softLight: 1.4, wash: 0.5, sunMid: 0.32, sunFull: 0.5, tones: 3.3, pictureColour: 0.7,
+        ripples: 0.5, hazeSteps: 5, shafts: 0.25,
+      },
+    },
   },
   // Jeremy on the water here (2026-10): "closer to the sea bed = darker. closer to surface = more
   // cyan", "accentuate this darkness in the background and keep the foreground lighter", and "the
@@ -48,7 +56,17 @@ const LOOKS = {
     post: { contrast: 1.08, saturation: 0.78, bloom: { strength: 0.35, surface: 0.4, solid: 1.6 } },
     // The full band is flat, so the sun that suits slanting faces would burn everything pale. The
     // exposure lifts the rock and animals; the water stays the colour asked for.
-    cel: { sunIntensity: 9.5, exposure: 1.3 },
+    cel: {
+      key: '#fff4c4',
+      sunIntensity: 9.5,
+      exposure: 1.3,
+      heightFog: { clear: 40 },
+      settings: {
+        softSpread: 0.12, softLight: 1.1, wash: 0.62, sunEdge: 0.12, shadowEdge: 0.4, sunMid: 0.5, tones: 6,
+        coralTone: 0.56, coralColour: 1.4, rockTone: 0.78, rockWarm: 1.4, rockTurf: 0,
+        waterTones: 7, ripples: 0.4, hazeSteps: 4, hazeWave: 0.15,
+      },
+    },
   },
   'the-shallows': {
     key: '#fff6e4',
@@ -61,6 +79,13 @@ const LOOKS = {
     shadow: { center: [0, -24, -22], halfSize: 72, intensity: 0.8 },
     occlusion: { radius: 3, strength: 1.2 },
     post: { contrast: 1.06, saturation: 0.8, bloom: { strength: 0.35, surface: 0.48, solid: 1.2 } },
+    cel: {
+      heightFog: { clear: 30 },
+      settings: {
+        shade: 0.3, softSpread: 0.3, softLight: 1.15, wash: 0.28, washFloor: 0.07, sunMid: 0.42, sunFull: 0.63, tones: 5, pictureColour: 1,
+        rockTone: 1.3, sandTone: 0.72, ripples: 0.4, hazeSteps: 5,
+      },
+    },
   },
 }
 

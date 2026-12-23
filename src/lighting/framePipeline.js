@@ -12,7 +12,7 @@ import { createOutline, outlineSource } from './outline.js'
 
 // How the scene becomes a frame (docs/lighting.md): drawn once, multisampled, as light; then contact
 // shade, glow and the screen's colours, all in one full-screen draw at the end.
-// The cel look (cel.js) has contour lines (outline.js) in place of the shade and glow.
+// The cel look (cel.js) has neither shade nor glow, and contour lines (outline.js) if asked for.
 //
 // Everything the first step (quality.js) asks for is built once, and a lower step only switches parts
 // of it off or down. A look's settings are uniforms too. So neither another step nor another reserve
@@ -37,7 +37,7 @@ class Glow extends BloomNode {
 // `most`: the first, dearest step of the list in use.
 export function createFramePipeline(renderer, scene, camera, most) {
   const { samples } = most
-  // The cel look has no soft light to keep apart: its second buffer is for the contour lines.
+  // The cel look has no soft light to keep apart: its second buffer, if any, is for the contour lines.
   const split = most.split && !CEL
   const scenePass = pass(scene, camera, { samples, type: HalfFloatType })
   if (split) {
@@ -49,7 +49,8 @@ export function createFramePipeline(renderer, scene, camera, most) {
     outputs.setBlendMode('ambient', new BlendMode(MaterialBlending))
     scenePass.setMRT(outputs)
   }
-  if (CEL) {
+  const lines = CEL && cel.outline.value > 0
+  if (lines) {
     const outputs = mrt({ output, outline: outlineSource() })
     outputs.setBlendMode('outline', new BlendMode(MaterialBlending))
     scenePass.setMRT(outputs)
@@ -78,7 +79,7 @@ export function createFramePipeline(renderer, scene, camera, most) {
 
   const pipeline = new RenderPipeline(renderer)
   pipeline.outputColorTransform = false
-  const outline = CEL ? createOutline(scenePass.getTextureNode('outline'), light) : null
+  const outline = lines ? createOutline(scenePass.getTextureNode('outline'), light) : null
   let shade = null
   let glow = null
   let built = false

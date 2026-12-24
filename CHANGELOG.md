@@ -46,7 +46,7 @@ which was never released; this bucket covers both. Contract, settings and measur
 - The scene is placed and searched once a frame instead of once for each of its drawings, and each fish
   costs about half the work it did in The Open Sea, with the same behaviour. A frame there takes about a
   quarter less processor time. A busy processor (a render in another program) still drops frames.
-- On desktop, shadows and reflections are redrawn every frame, and every second one if frames are missed.
+- On desktop, shadows are redrawn every frame, and every second one if frames are missed.
   Changing the quality step builds no shaders, which froze the picture for about a tenth of a second.
 - The landing screen no longer waits for the 3D code. If that code fails to download, a notice offers
   to reload instead of leaving an empty page.

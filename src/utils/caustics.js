@@ -121,6 +121,7 @@ function causticMap() {
  *   speed      drift, tiles per second
  *   depth      [yLow, yHigh, share]: at yLow and below only `share` of the contrast is left, blurred
  *   fade       [start, end] camera distance (WU) over which it blurs and fades out
+ *   soft       how far out of focus the net is at its sharpest, 0 to 1: a wide sun never gives a crisp one
  * position: the lit point in world space, for a caller that is not shading a surface.
  */
 export function sunCaustics(settings, position = positionWorld) {
@@ -138,8 +139,8 @@ export function sunCaustics(settings, position = positionWorld) {
   const distance = position.distance(cameraPosition).toVar()
   const near = smoothstep(fadeStart, fadeEnd, distance).oneMinus()
   const contrast = near.mul(mix(depthShare, 1, shallow)).mul(settings.strength * CONTRAST)
-  // Deep or far off, the light is out of focus.
-  const blur = smoothstep(fadeStart * 0.4, fadeEnd * 0.8, distance).max(shallow.oneMinus().mul(0.55))
+  // Deep or far off, the light is further out of focus.
+  const blur = smoothstep(fadeStart * 0.4, fadeEnd * 0.8, distance).max(shallow.oneMinus().mul(0.55)).max(settings.soft ?? 0)
 
   const small = texture(map, tile.mul(2.3).add(vec2(0.31, 0.57)).sub(drift.mul(vec2(1.2, 1.9)))).toVar()
   const push = small.a.sub(1).mul(vec2(0.022, -0.017))

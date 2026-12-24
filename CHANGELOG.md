@@ -10,7 +10,7 @@ Versioning convention notes:
 
 ## v0.53.0 — Lighting redesign on a new renderer
 
-Status: in development (`v0.53.0-dev_4`, 2026-12-23), branch `feat/painted-water`, which continues
+Status: in development (`v0.53.0-dev_5`, 2026-12-24), branch `feat/painted-water`, which continues
 `feat/webgpu-renderer`. Awaiting Jeremy's review. `dev_3` drew whole reserves in a cel look; it is archived
 (`docs/cel-look.md`). Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign on the old renderer,
 which was never released; this bucket covers both. Contract, settings and measurements:
@@ -21,6 +21,8 @@ which was never released; this bucket covers both. Contract, settings and measur
 - All three reserves gain a sun with soft shadows, ambient occlusion and a new underwater surface with
   a sky window, a mirrored rim and moving ripples. The surface alone is lightly painted: calm ripples in a
   few soft-edged tones. It mirrors the water, not the reef or the animals.
+- The sun has a size: a shadow is crisp where a thing touches what it shades and blurs with distance. `dev_5`
+  also evens out sun and soft light and takes the edge off the caustics, as `dev_4` looked harsh.
 - Water is one medium in every reserve: red light goes first, it darkens toward the sea bed and with
   distance, and far rocks melt into it.
 - Caustics are part of the sun's light in The Reefs and The Shallows, so they fall on sand, rock, coral

@@ -286,6 +286,7 @@ export const LANDSCAPES = {
       speed: 0.02,
       depth: [-24, 0, 0.6],
       fade: [25, 60],
+      soft: 0.45,
     },
     // Scale of the sand's dunes, hummocks and ripples (see sandHeight), in WU.
     floorRelief: 1.65,
@@ -593,6 +594,7 @@ export const LANDSCAPES = {
       speed: 0.015,
       depth: [-28, 0, 0.75],
       fade: [30, 80],
+      soft: 0.3,
     },
     sandMax: -6,
     maxTop: -14,

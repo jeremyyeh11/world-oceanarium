@@ -1,8 +1,9 @@
 import { useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { Fn, float, floor, reference, renderGroup, texture, uniform, vec2 } from 'three/tsl'
+import { renderGroup, uniform } from 'three/tsl'
 import { redraws } from '../lighting/quality'
+import { shadowRadius, sunShadow } from '../lighting/sunShadow'
 import { sunCaustics } from '../utils/caustics'
 import { sunThroughWater, waterBackgroundNode, waterFogNode, waterFor } from '../utils/heightFog'
 import { LITE_GPU } from '../utils/lightingMode'
@@ -91,30 +92,6 @@ function paintEnvironment(map, water, { sky, skyLight, floor: bed }) {
   map.needsPMREMUpdate = true
 }
 
-// How the shadow map is read: a smooth tent over neighbouring texels, so an edge is soft and holds
-// still. (three's own filter scatters five reads by screen position, which leaves grain.)
-// 9 hardware-filtered reads span 5 texels; phones take 4 over 3.
-const softShadow = /*@__PURE__*/ Fn(({ depthTexture, shadowCoord, shadow }) => {
-  const size = reference('mapSize', 'vec2', shadow).setGroup(renderGroup)
-  const at = shadowCoord.xy.mul(size).toVar()
-  const corner = floor(at.add(0.5)).toVar()
-  const s = at.add(0.5).sub(corner).toVar()
-  const origin = corner.sub(0.5).toVar()
-  const [weights, offsets, total] = LITE_GPU
-    ? [[s.mul(-2).add(3), s.mul(2).add(1)], w => [s.oneMinus().add(1).div(w[0]).sub(1), s.div(w[1]).add(1)], 16]
-    : [[s.mul(-3).add(4), vec2(7), s.mul(3).add(1)], w => [s.mul(-2).add(3).div(w[0]).sub(2), s.add(3).div(7), s.div(w[2]).add(2)], 144]
-  const w = weights.map(weight => weight.toVar())
-  const o = offsets(w).map(offset => offset.toVar())
-  let sum = float(0)
-  for (let j = 0; j < w.length; j += 1) {
-    for (let i = 0; i < w.length; i += 1) {
-      const lit = texture(depthTexture, origin.add(vec2(o[i].x, o[j].y)).div(size)).compare(shadowCoord.z)
-      sum = sum.add(lit.mul(w[i].x).mul(w[j].y))
-    }
-  }
-  return sum.div(total)
-})
-
 // The sun with real shadows, stood off far enough that its shadow camera covers the reserve's
 // visible middle. The map belongs to the reserve and never follows the camera, so shadows hold
 // still. It is redrawn as often as the quality step says (lighting/quality.js).
@@ -131,7 +108,7 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
       .onRenderUpdate((frame, self) => { self.value.copy(light.color).multiplyScalar(light.intensity) })
     light.colorNode = strength.mul(sunCaustics(caustics)).mul(sunThroughWater)
     light.castShadow = true
-    light.shadow.filterNode = softShadow
+    light.shadow.filterNode = sunShadow
     light.shadow.autoUpdate = false
     light.shadow.mapSize.setScalar(SHADOW_MAP_SIZE)
     return light
@@ -149,7 +126,7 @@ function ShadowSun({ color, intensity, shadow, caustics }) {
     const { camera } = sun.shadow
     Object.assign(camera, { left: -halfSize, right: halfSize, top: halfSize, bottom: -halfSize, near: 10, far: 230 })
     camera.updateProjectionMatrix()
-    Object.assign(sun.shadow, { intensity: shadow.intensity, bias: -0.0006, normalBias: 0.09, needsUpdate: true })
+    Object.assign(sun.shadow, { intensity: shadow.intensity, radius: shadowRadius(shadow.softness, camera), bias: -0.0006, normalBias: 0.09, needsUpdate: true })
   }, [sun, shadow])
 
   useEffect(() => {

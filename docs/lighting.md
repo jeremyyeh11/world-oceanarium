@@ -23,7 +23,9 @@ Water colours are given as wanted on the screen: `heightFog.js` works back throu
   Red goes first, then green; the water is dark at the sea bed and bright by the surface. Its
   numbers are read from `scene.userData.water`, so another reserve needs no new shaders.
 - **Sun** — `ShadowSun` in `src/components/SceneLighting.jsx`. One directional light with one shadow
-  map over the reserve's visible middle and its own soft filter. Caustics (`src/utils/caustics.js`)
+  map over the reserve's visible middle. The sun has a size (`shadow.softness` of a look): shadows are
+  crisp at contact and blur the further they fall (`src/lighting/sunShadow.js`). Jeremy found a harder,
+  higher-contrast sun "really harsh" (2026-12-24). Caustics (`src/utils/caustics.js`)
   are part of the sun's colour, so shadows take them away and no material mentions them.
 - **Light from all round** — the environment map painted in `SceneLighting.jsx`: a bright round
   window of sky overhead, the water's colours below, and light thrown back by the sea bed.
@@ -62,6 +64,7 @@ change between reserves should be uniforms, or each change builds shaders again.
 | | high | lite |
 | --- | --- | --- |
 | Shadow map | 2048, every frame | 1024, every 3rd frame |
+| Reads of it a pixel | 28 to find what shades it, 36 for the blur | 14 and 14 |
 | Contact shade | half size, 36 reads, separate soft light | quarter size, 12 reads |
 | Glow (bright solid things, never the water surface) | yes | no |
 

@@ -10,11 +10,11 @@ Versioning convention notes:
 
 ## v0.53.0 — Lighting redesign on a new renderer
 
-Status: in development (`v0.53.0-dev_5`, 2026-12-24), branch `feat/painted-water`, which continues
-`feat/webgpu-renderer`. Awaiting Jeremy's review. `dev_3` drew whole reserves in a cel look; it is archived
-(`docs/cel-look.md`). Replaces `v0.52.0-dev_1` (`feat/lighting-redesign`), the same redesign on the old renderer,
-which was never released; this bucket covers both. Contract, settings and measurements:
-`docs/lighting.md`. No physical phone has been measured.
+Status: clean `v0.53.0` (2026-12-24), accepted from `v0.53.0-dev_5`, branch `feat/painted-water`, which continues
+`feat/webgpu-renderer`, [PR #207](https://github.com/jeremyyeh11/world-oceanarium/pull/207).
+`dev_3` drew whole reserves in a cel look; it is archived (`docs/cel-look.md`). Replaces `v0.52.0-dev_1`
+(`feat/lighting-redesign`), the same redesign on the old renderer, which was never released; this bucket covers both.
+Contract, settings and measurements: `docs/lighting.md`. No physical phone has been measured.
 
 ### Lighting and water
 

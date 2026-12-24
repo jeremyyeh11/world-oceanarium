@@ -13,7 +13,6 @@ export function modelAssets(species, add) {
 }
 
 // No environment-name branches: new TANKS/species/landscape declarations join this catalog.
-// The common water HDR stays renderer-owned; it is one shared resource, not a per-tank cache.
 export function createEnvironmentManifests(tanks = TANKS, species = SPECIES, landscapeOf = landscapeForTank) {
   const byId = new Map(species.map(item => [item.id, item]))
   return tanks.map(tank => {

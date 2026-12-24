@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { MeshStandardMaterial, BoxGeometry, ShaderLib, Matrix4 } from 'three'
+import { BoxGeometry, Color, Matrix4 } from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { mrt, positionLocal, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createFrameMeter, createGpuTimer } from '../src/utils/frameProfiler.js'
 import { installLodDebug, tagLodGeometry, LOD_DEBUG_COLORS } from '../src/utils/lodDebug.js'
@@ -23,47 +25,70 @@ counted.begin(); counted.markRendered(); clock += 4; sample = counted.end()
 assert.equal(sample.fps, 51 * 1000 / 1004)
 assert.equal(sample.cpuMs, 4)
 assert.equal(sample.frameMs, 1004 / 51)
-assert.equal(createGpuTimer({ getExtension: () => null }).poll(), null, 'unsupported GPU timer is unavailable')
 
-let ready = false, disjoint = false, active = null, deleted = 0, lost = false
-const ext = { TIME_ELAPSED_EXT: 1, GPU_DISJOINT_EXT: 2 }
-const gl = {
-  CURRENT_QUERY: 3, QUERY_RESULT_AVAILABLE: 4, QUERY_RESULT: 5,
-  getExtension: () => ext, isContextLost: () => lost, getQuery: () => active,
-  createQuery: () => ({}), beginQuery: (_, q) => { active = q }, endQuery: () => { active = null },
-  getParameter: () => disjoint,
-  getQueryParameter: (_, what) => what === 4 ? ready : 3500000,
-  deleteQuery: () => { deleted++ },
+let begun = 0, results = []
+class FakeTimer {
+  begin() { assert.ok(!this.active, 'one measurement at a time'); this.active = true; begun++ }
+  end() { this.active = false; return new Promise((resolve, reject) => results.push({ resolve, reject })) }
 }
-const timer = createGpuTimer(gl)
-timer.begin(); timer.begin(); assert.equal(timer.poll(), null, 'never read an in-flight result'); timer.end()
-assert.equal(timer.poll(), null, 'never block for unavailable GPU result')
-ready = true; assert.equal(timer.poll(), 3.5); assert.equal(deleted, 1)
-timer.begin(); timer.end(); disjoint = true; assert.equal(timer.poll(), null); assert.equal(deleted, 2)
-disjoint = false; timer.begin(); lost = true; assert.equal(timer.poll(), null); timer.dispose()
-lost = false
-const owned = createGpuTimer(gl); active = null; owned.begin(); owned.dispose(); assert.equal(active, null); assert.equal(deleted, 3)
-active = {}; const external = createGpuTimer(gl); external.begin(); external.end(); assert.notEqual(active, null, 'do not end someone else’s query'); active = null
+const settle = async value => { results.shift().resolve(value); await new Promise(done => setTimeout(done)) }
+const timer = createGpuTimer({}, FakeTimer)
+timer.begin(); timer.begin(); assert.equal(begun, 1); timer.end(); timer.end()
+assert.equal(timer.poll(), null, 'never block for an unavailable GPU result')
+timer.begin(); assert.equal(begun, 1, 'one frame is timed at a time')
+await settle({ delta: 3.5 }); assert.equal(timer.poll(), 3.5)
+timer.begin(); timer.end(); assert.equal(timer.poll(), 3.5, 'the last result stays up while the next is measured')
+await settle(null); assert.equal(timer.poll(), null, 'no GPU times, no number')
+timer.begin(); timer.end(); results.shift().reject(new Error('device lost')); await new Promise(done => setTimeout(done))
+assert.equal(timer.poll(), null)
+timer.begin(); timer.dispose(); assert.equal(results.length, 1, 'a frame being timed is closed off')
+await settle({ delta: 9 }); assert.equal(timer.poll(), null, 'a result after dispose is dropped')
+timer.begin(); assert.equal(results.length, 0); assert.equal(begun, 4)
 
+// The colour the debug view's shader picks for geometry of one level: its `level < step` choices,
+// followed by hand.
+function shownColour(debug, level) {
+  let node = debug.nodes[0]
+  while (node.condNode) {
+    const { op, aNode, bNode } = node.condNode
+    assert.deepEqual([op, aNode.getAttributeName()], ['<', 'debugLodLevel'])
+    node = level < bNode.value ? node.ifNode : node.elseNode
+  }
+  return node.value.toArray()
+}
+const legend = LOD_DEBUG_COLORS.map(hex => new Color(hex).toArray())
 for (const level of [null, 0, 1, 2, 3, 4]) {
-  const material = new MeshStandardMaterial()
-  let called = 0
-  material.onBeforeCompile = shader => { called++; shader.uniforms.proceduralTime = { value: 12 } }
-  material.customProgramCacheKey = () => 'procedural-cache-key'
-  const before = material.onBeforeCompile, key = material.customProgramCacheKey
-  const restore = installLodDebug(material, level)
-  const shader = { vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader, uniforms: {} }
-  material.onBeforeCompile(shader, {})
-  assert.equal(called, 1); assert.equal(shader.uniforms.proceduralTime.value, 12)
-  assert.match(shader.fragmentShader, /gl_FragColor.rgb = debugLevel/)
-  assert.match(shader.fragmentShader, /vec3\(0\.271, 0\.271, 0\.271\)/, 'single-level shader is dark neutral grey')
-  assert.match(material.customProgramCacheKey(), /procedural-cache-key\|debug-lod/)
-  if (level == null) assert.match(shader.vertexShader, /attribute float debugLodLevel/)
-  else assert.match(shader.fragmentShader, new RegExp(`float debugLevel = ${level}\\.0`))
-  restore(); restore()
-  assert.equal(material.onBeforeCompile, before); assert.equal(material.customProgramCacheKey, key)
-  assert.equal(material.userData.debugLodLevel, undefined)
-  material.dispose()
+  for (const authored of [null, vec4(1, 0, 0, 0.5)]) {
+    const material = new MeshStandardNodeMaterial()
+    const outputs = authored && mrt({ ambient: authored })
+    material.mrtNode = outputs
+    material.outputNode = authored
+    material.positionNode = positionLocal
+    const plainKey = material.customProgramCacheKey()
+    const restore = installLodDebug(material, level)
+    const debug = material.outputNode
+    assert.ok(debug.isNode && debug !== authored, 'the debug colour replaces the final colour')
+    assert.equal(material.positionNode, positionLocal, 'motion is untouched')
+    assert.notEqual(material.customProgramCacheKey(), plainKey, 'the debug view compiles its own shader')
+    const names = new Set()
+    debug.traverse(node => { if (node.getAttributeName) names.add(node.getAttributeName()) })
+    assert.equal(names.has('debugLodLevel'), level == null, 'a mixed chunk is coloured by its attribute, a whole mesh by its level')
+    for (const drawn of [0, 1, 2, 3, 4]) assert.deepEqual(shownColour(debug, drawn), legend[level ?? drawn], 'every level has its own colour of the legend')
+    const ambient = material.mrtNode.get('ambient').nodes
+    assert.deepEqual(ambient.slice(0, 3).map(node => node.value), [0, 0, 0], 'no soft light for contact shade to take off the tint')
+    assert.ok(!ambient[3].isConstNode, 'but it still covers what is behind it')
+    if (authored) {
+      let found = false
+      debug.traverse(node => { found ||= node === authored })
+      assert.ok(found, 'cut-out alpha still comes from the authored output')
+    }
+    restore(); restore()
+    assert.equal(material.outputNode, authored)
+    assert.equal(material.mrtNode, outputs)
+    assert.equal(material.customProgramCacheKey(), plainKey)
+    assert.equal(material.userData.debugLodLevel, undefined)
+    material.dispose()
+  }
 }
 const parts = [0, 1, 2, 3].map(level => tagLodGeometry(new BoxGeometry().applyMatrix4(new Matrix4().makeTranslation(level, 0, 0)), level))
 const beforePositions = parts.map(p => [...p.attributes.position.array])

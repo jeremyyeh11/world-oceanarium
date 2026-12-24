@@ -492,6 +492,37 @@ withRegistry([], () => {
   assert.equal(threatLevelAt(self.position, sardine, sardineSwim), 0, 'once it unmounts it alarms nobody')
 })
 
+// The threats each fish minds are listed once and kept, so the lists must follow every change: a
+// threat arriving after the first look, moving to another reserve, joining the fish's own school,
+// and one entry that another fish asked about first.
+withRegistry([], () => {
+  const look = (school = null) => {
+    updateFishRegistry({ position: self.position }, sardine, sardineSwim, school)
+    return threatLevelAt(self.position, sardine, sardineSwim)
+  }
+  const place = (creature, school = null) => updateFishRegistry(
+    { position: new THREE.Vector3(-5, 0, -15) }, creature, makoSwim, school, new THREE.Vector3(1, 0, 0), 6,
+  )
+  const late = { ...mako, id: 'late' }
+  place({ ...mako, id: 'elsewhere', biome: 'reef' })
+  assert.equal(look(), 0, 'a mako in another reserve alarms nobody')
+  place(late)
+  const alarmed = look()
+  assert.ok(alarmed > 0.75, 'a mako that arrives after the first look is minded')
+  place({ ...late, biome: 'reef' })
+  assert.equal(look(), 0, 'moved to another reserve it is not')
+  place(late)
+  assert.equal(look(), alarmed, 'and back again it is')
+  const school = { id: 'mixed', count: 2 }
+  place(late, school)
+  assert.equal(look(school), 0, 'schoolmates do not alarm each other')
+  assert.equal(look(), alarmed, 'leaving the school, the fish minds it again')
+  unregisterFish('late')
+  unregisterFish('elsewhere')
+  assert.equal(look(), 0, 'gone, it alarms nobody')
+  unregisterFish(sardine.id)
+})
+
 // A predatory school does not frighten itself. Neighbour separation and prey response remain.
 withRegistry([], () => {
   const tuna = { id: 'school-tuna-a', species: 'thunnus-albacares', biome: 'ocean', size: 0.56 }

@@ -1,32 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Text, useAnimations } from '@react-three/drei'
+import { useAnimations } from '@react-three/drei'
 import { useEnvironmentGLTF as useGLTF } from '../hooks/useEnvironmentLoading'
 import * as THREE from 'three'
-import { installLodDebug } from '../utils/lodDebug'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { WORLD_UNIT_METERS } from '../data/species'
 import { triggerFishSwimSound } from '../hooks/useOceanAudio'
 import { removeSardineFrustumEntry, removeSardineInstance, removeSardineLod1Instance, removeSardineLod0Entry, SARDINE_INSTANCE_DISTANCE, SARDINE_LOD1_DISTANCE, SARDINE_TANK_INSTANCE_DISTANCE, SARDINE_TANK_LOD1_DISTANCE, updateSardineFrustumEntry, updateSardineInstance, updateSardineLod1Instance, updateSardineLod0Entry } from './sardineInstanceRegistry'
-import { SURFACE_PLANE_Y } from './WaterSurface'
+import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
 import { isMolaCreature, resolveSpecies } from '../utils/speciesLookup'
 import { hashString } from '../utils/hash'
-import { SARDINE_MATERIAL_ROUGHNESS } from '../utils/sardineMaterials'
-import {
-  FISH_SHADOW_CASTER_MIN_BODY_LENGTH,
-  FISH_SITUATIONAL_LIGHT_PARS,
-  bindFishShadowUniforms,
-  fishShadowSlot,
-  fishSituationalLightCall,
-  publishFishShadowCaster,
-  releaseFishShadowCaster,
-  supportsFishSituationalLight,
-} from '../utils/fishSituationalLight'
 import { SARDINE_DEBUG_GLOBAL } from '../utils/debugIdentifiers'
 import { debugOverlayVisibility } from '../utils/debugMenu'
 import { getFishRuntime } from './fishRuntimeStore'
+import DebugLabel from './DebugLabel'
 import { createFishMaterialPass } from './fishMaterialPass'
-import { applyCaustics, causticsCacheKey } from '../utils/caustics'
+import { dressFish } from './fishMaterials'
+import * as rig from './fishMotionRig'
+import {
+  findProceduralBodyMesh,
+  proceduralAxisIndex,
+  proceduralAxisMax,
+  proceduralAxisMin,
+  proceduralBoundsGeometry,
+  shouldProcedurallyDeformMesh,
+} from './fishMotionRig'
+import { createFishMotion } from '../utils/fishMotionNodes'
+import { toNodeMaterial } from '../utils/nodeMaterial'
 import { advanceFoilFlap, createFoilFlapState } from '../utils/foilFlap'
 import { advanceTurtleSurfacing, createTurtleSurfacingState, turtleSurfaceCeiling } from './turtleSurfacing'
 import { liftAboveSeabed, nudgeOutOfRocks, pinchedLastPush, pushOutOfRocks, rockBendSide, seabedHeightAt, startedInsideLastPush, steerAroundRocks } from './rockObstacles'
@@ -52,9 +52,7 @@ import {
   DEFAULT_SWIM,
   DEFAULT_TURN_ACTION_DURATION,
   MOLA_SUN_BASK_APPROACH_Z,
-  RIDE_BEND_START,
   SNAP_TURN_THRESHOLD,
-  SWIM_BOX,
   advanceSchoolAlarms,
   advancePairFollow,
   advanceRide,
@@ -122,6 +120,8 @@ import {
   swimBoundaryContactMask,
   swimBounds,
   swimXRangeAtZ,
+  halfXAt,
+  prepareRideFits,
   threatLevelAt,
   giveWaySlot,
   turnRateForCreature,
@@ -214,7 +214,6 @@ const LOD0_DEBUG_COLOR = '#00ff28'
 const SELECTED_RIM_INTENSITY = 1.65
 const LEADER_RIM_INTENSITY = 0.8
 const RIM_POWER = 3.1
-const FISH_LIGHT_MASK_ENABLED = true
 const SARDINE_INSTANCE_HYSTERESIS = 0.65
 const SARDINE_VIEW_CULL_MARGIN_NDC = 1.28
 const PERSONAL_SPEED_SCALE = [0.94, 1.08]
@@ -235,7 +234,6 @@ const DEBUG_LABEL_DISTANCE_SCALE = 0.09
 // boundary envelope in one frame (tunnelling) and get snapped back. Capping the step makes
 // slow frames dilate time slightly instead of teleporting — invisible in an ambient tank.
 const MAX_SIMULATION_RAW_DELTA = 0.05
-const DEBUG_LABEL_FONT = '/fonts/DejaVuSansMono.ttf'
 const VISUAL_PITCH_RESPONSE = 4.8
 // Fade the swim pitch toward level as forward speed drops below a fraction of the fish's own
 // cruise speed. Without this, a fish coasting to a near-stop (a drift beat, or settling onto a
@@ -414,11 +412,15 @@ const clampStart = new THREE.Vector3()
 const clampCorrection = new THREE.Vector3()
 const clampOffset = new THREE.Vector3()
 const ridePoseQuaternion = new THREE.Quaternion()
-const shadowCasterQuaternion = new THREE.Quaternion()
-const shadowCasterForward = new THREE.Vector3()
 const rideBlendQuaternion = new THREE.Quaternion()
 const targetLookQuaternion = new THREE.Quaternion()
 const finFlutterEuler = new THREE.Euler()
+const finFlutterQuaternion = new THREE.Quaternion()
+// The pose being worked out for a fish. Every write to an object's own quaternion also works out its
+// Euler angles, so the steps are taken here and the fish is handed the result once.
+const pose = new THREE.Quaternion()
+const poseMatrix = new THREE.Matrix4()
+const roll = new THREE.Vector3(0, 0, 1)
 const bankQuaternion = new THREE.Quaternion()
 const tempScale = new THREE.Vector3()
 const cullProjection = new THREE.Vector3()
@@ -489,10 +491,14 @@ function pointInSwimBounds(point, bounds, bodyLength = 0) {
   return point.y >= seabedHeightAt(point.x, point.z) + seabedPad(bodyLength)
 }
 
-function depthFadeFromScreenZ(z) {
-  const normalized = THREE.MathUtils.clamp((z + SWIM_BOX.z) / (SWIM_BOX.z * 2), 0, 1)
-  return THREE.MathUtils.lerp(0.22, 1.0, normalized ** 1.65)
+// The rotation that turns local Z along `forward` (`sign` 1) or against it (-1), as Object3D.lookAt
+// would: a fish stands in groups that never move, so there are no parents to ask.
+function lookAlong(out, position, forward, sign) {
+  lookTarget.copy(position).addScaledVector(forward, sign)
+  return out.setFromRotationMatrix(poseMatrix.lookAt(lookTarget, position, up))
 }
+
+const between = (rand, range) => THREE.MathUtils.lerp(range[0], range[1], rand())
 
 // Sardine LOD with hysteresis: which instanced level (or null for the detailed model) a sardine
 // at `distanceToCamera` should use, given the level it is on now.
@@ -510,175 +516,6 @@ function nextSardineLod(current, distanceToCamera, lod2Distance, lod1Distance) {
   }
 
   return null
-}
-
-const MOLA_FRAME_AXES = {
-  x: [1, 0, 0], '-x': [-1, 0, 0],
-  y: [0, 1, 0], '-y': [0, -1, 0],
-  z: [0, 0, 1], '-z': [0, 0, -1],
-}
-
-// mola-mask-vertex works in the Mola's raw frame: +X forward, +Y lateral, +Z down (its dorsal
-// fin sits at -Z). Another asset names its own forward and up axes and is rotated into that
-// frame and back; the Mola's defaults give the identity.
-function molaMaskFrame(config) {
-  const forward = new THREE.Vector3(...(MOLA_FRAME_AXES[config?.forwardAxis] ?? MOLA_FRAME_AXES.x))
-  const down = new THREE.Vector3(...(MOLA_FRAME_AXES[config?.upAxis] ?? MOLA_FRAME_AXES['-z'])).negate()
-  const lateral = new THREE.Vector3().crossVectors(down, forward)
-  const frame = new THREE.Matrix3().set(
-    forward.x, forward.y, forward.z,
-    lateral.x, lateral.y, lateral.z,
-    down.x, down.y, down.z,
-  )
-  return { frame, inverse: frame.clone().transpose() }
-}
-
-const molaFinBaseCache = new WeakMap()
-// Body-height bins along the forward axis for finding where a fin meets the body.
-const MOLA_FIN_ROOT_BINS = 40
-
-// Where each rippling fin is and where it meets the body, read once per model from its paint.
-// - Span: the fin's front and back along the forward axis; the ripple's phase lag runs across it.
-// - Root: a `molaFinRoot` attribute giving every fin vertex the height (in the Mola frame) of
-//   the body surface under it, the top of the body for the dorsal and the bottom for the anal.
-//   Each vertex turns about its own root, so a fin base that slopes or curves stays attached.
-//   A single root line per fin sat above the lower rows where the base curved, and those rows
-//   swung the wrong way, folding the fin over (triggerfish, 2026-10-14).
-function molaFinBases(geometry, frame) {
-  const cached = molaFinBaseCache.get(geometry)
-  if (cached) return cached
-  const color = geometry.getAttribute('color_1')
-  const position = geometry.getAttribute('position')
-  const result = { dorsal: new THREE.Vector2(), anal: new THREE.Vector2() }
-  if (color && position) {
-    const count = position.count
-    const points = new Float32Array(count * 3)
-    const kind = new Int8Array(count)
-    const point = new THREE.Vector3()
-    let minX = Infinity
-    let maxX = -Infinity
-    for (let index = 0; index < count; index += 1) {
-      point.fromBufferAttribute(position, index).applyMatrix3(frame)
-      points.set([point.x, point.y, point.z], index * 3)
-      minX = Math.min(minX, point.x)
-      maxX = Math.max(maxX, point.x)
-      const r = color.getX(index)
-      const g = color.getY(index)
-      const grey = Math.min(r, g, color.getZ(index))
-      if (r - grey > 0.02 || g - grey > 0.02) kind[index] = r - grey > g - grey ? 1 : 2
-    }
-    // The body's top (lowest z, the frame points down) and bottom per bin, from unpainted vertices.
-    const binSpan = Math.max(0.00001, maxX - minX)
-    const binOf = x => Math.min(MOLA_FIN_ROOT_BINS - 1, Math.max(0, Math.floor((x - minX) / binSpan * MOLA_FIN_ROOT_BINS)))
-    const top = new Array(MOLA_FIN_ROOT_BINS).fill(null)
-    const bottom = new Array(MOLA_FIN_ROOT_BINS).fill(null)
-    for (let index = 0; index < count; index += 1) {
-      if (kind[index] !== 0) continue
-      const bin = binOf(points[index * 3])
-      const z = points[index * 3 + 2]
-      top[bin] = top[bin] === null ? z : Math.min(top[bin], z)
-      bottom[bin] = bottom[bin] === null ? z : Math.max(bottom[bin], z)
-    }
-    const fill = values => values.map((value, bin) => {
-      if (value !== null) return value
-      for (let step = 1; step < MOLA_FIN_ROOT_BINS; step += 1) {
-        if (values[bin - step] != null) return values[bin - step]
-        if (values[bin + step] != null) return values[bin + step]
-      }
-      return 0
-    })
-    const topFilled = fill(top)
-    const bottomFilled = fill(bottom)
-    const surfaceAt = (values, x) => {
-      const f = (x - minX) / binSpan * MOLA_FIN_ROOT_BINS - 0.5
-      const bin = THREE.MathUtils.clamp(Math.floor(f), 0, MOLA_FIN_ROOT_BINS - 1)
-      const next = Math.min(MOLA_FIN_ROOT_BINS - 1, bin + 1)
-      return THREE.MathUtils.lerp(values[bin], values[next], THREE.MathUtils.clamp(f - bin, 0, 1))
-    }
-    const roots = new Float32Array(count)
-    const spans = { 1: [-Infinity, Infinity], 2: [-Infinity, Infinity] }
-    for (let index = 0; index < count; index += 1) {
-      const fin = kind[index]
-      if (fin === 0) continue
-      const x = points[index * 3]
-      const z = points[index * 3 + 2]
-      spans[fin][0] = Math.max(spans[fin][0], x)
-      spans[fin][1] = Math.min(spans[fin][1], x)
-      // Never above the vertex itself: a vertex at its root just stays put rather than swinging
-      // the wrong way.
-      roots[index] = fin === 1 ? Math.max(surfaceAt(topFilled, x), z) : Math.min(surfaceAt(bottomFilled, x), z)
-    }
-    geometry.setAttribute('molaFinRoot', new THREE.BufferAttribute(roots, 1))
-    if (Number.isFinite(spans[1][0])) result.dorsal.set(spans[1][0], spans[1][1])
-    if (Number.isFinite(spans[2][0])) result.anal.set(spans[2][0], spans[2][1])
-  }
-  molaFinBaseCache.set(geometry, result)
-  return result
-}
-
-const discWaveSpanCache = new WeakMap()
-
-// disc-wave-vertex's wing span, read once per model from its paint: from where the span weight
-// (COLOR_1 R) starts rising off the body to the wingtip, in |x|. The shader's normals take the
-// weight's slope across the span from it.
-function discWaveSpan(geometry) {
-  const cached = discWaveSpanCache.get(geometry)
-  if (cached) return cached
-  const color = geometry.getAttribute('color_1')
-  const position = geometry.getAttribute('position')
-  let start = Infinity
-  let end = 0
-  if (color && position) {
-    for (let index = 0; index < position.count; index += 1) {
-      const x = Math.abs(position.getX(index))
-      end = Math.max(end, x)
-      if (color.getX(index) > 0.02) start = Math.min(start, x)
-    }
-  }
-  const span = new THREE.Vector2(Number.isFinite(start) ? start : 0, Math.max(end, 0.0001))
-  discWaveSpanCache.set(geometry, span)
-  return span
-}
-
-const foilFlapRigCache = new WeakMap()
-
-// foil-flap-vertex's pivots, read once per model from its paint (right side, x > 0; the shader
-// mirrors the left): the shoulder is the middle of the fore-flipper's root ring, where its twist
-// weight (G) has barely started, and the span axis runs from there to the middle of its tip,
-// where G is nearly 1. The hip is the middle of the hind flipper's root ring (B). Config
-// `foreRoot`, `foreSpanAxis` and `hindRoot` override.
-function foilFlapRig(geometry, config) {
-  const cached = foilFlapRigCache.get(geometry)
-  if (cached) return cached
-  const color = geometry.getAttribute('color_1')
-  const position = geometry.getAttribute('position')
-  const sums = { root: [new THREE.Vector3(), 0], tip: [new THREE.Vector3(), 0], hip: [new THREE.Vector3(), 0] }
-  const point = new THREE.Vector3()
-  if (color && position) {
-    for (let index = 0; index < position.count; index += 1) {
-      point.fromBufferAttribute(position, index)
-      if (point.x <= 0) continue
-      const g = color.getY(index)
-      const b = color.getZ(index)
-      const add = key => { sums[key][0].add(point); sums[key][1] += 1 }
-      if (g > 0 && g < 0.1) add('root')
-      if (g > 0.9) add('tip')
-      if (b > 0 && b < 0.15) add('hip')
-    }
-  }
-  const mean = ([sum, count]) => (count > 0 ? sum.clone().divideScalar(count) : new THREE.Vector3())
-  const foreRoot = config?.foreRoot ? new THREE.Vector3(...config.foreRoot) : mean(sums.root)
-  const foreSpan = config?.foreSpanAxis
-    ? new THREE.Vector3(...config.foreSpanAxis)
-    : mean(sums.tip).sub(foreRoot)
-  if (foreSpan.lengthSq() < 1e-8) foreSpan.set(1, 0, 0)
-  const rig = {
-    foreRoot,
-    foreSpan: foreSpan.normalize(),
-    hindRoot: config?.hindRoot ? new THREE.Vector3(...config.hindRoot) : mean(sums.hip),
-  }
-  foilFlapRigCache.set(geometry, rig)
-  return rig
 }
 
 // Folding spines (`spineFold`): the model's own shape key for the folded spines, a glTF morph
@@ -711,851 +548,42 @@ function collectMouthMorphs(root, proceduralAnimation) {
   return morphs
 }
 
-function applyFishLightMask(material, rim = null, proceduralVertex = null, geometry = null, surfaceVariation = null, caustics = null) {
-  const situationalLight = supportsFishSituationalLight(material)
-  if (!FISH_LIGHT_MASK_ENABLED && !situationalLight && !rim && !proceduralVertex && !surfaceVariation && !caustics) return
-  const rimColor = rim ? new THREE.Color(rim.color) : new THREE.Color('#000000')
-  const rimIntensity = rim?.intensity ?? 0
-  const rimPower = rim?.power ?? RIM_POWER
-  const rimKey = rim ? `${rimColor.getHexString()}:${rimIntensity}:${rimPower}` : 'none'
-  // uShadowSelf: -2 takes no caster shadows (the Atlas); FishModel sets -1 or its own slot.
-  const maskUniforms = { uTime: { value: 0 }, uShadowSelf: { value: -2 } }
-  // Per-fish surface variation (`model.surfaceVariation`), so a tight school of one texture
-  // doesn't read as copies: a soft noise multiplied over the texture, fixed to the body (object
-  // space, offset per fish), and a per-fish brightness, saturation and warm/cool tint. Neutral
-  // until FishModel writes this fish's values (applySurfaceVariation).
-  const surfaceUniforms = surfaceVariation ? {
-    noiseStrength: { value: surfaceVariation.noise ?? 0.2 },
-    noiseScale: { value: surfaceVariation.noiseScale ?? 3 },
-    noiseOffset: { value: new THREE.Vector3() },
-    // x brightness, y saturation, z warmth (+ warmer, - cooler).
-    adjust: { value: new THREE.Vector3(1, 1, 0) },
-  } : null
-  const proceduralBounds = geometry?.boundingBox
-  const proceduralSourceAxis = proceduralAxisIndex(proceduralVertex?.sourceAxis, 2)
-  const proceduralLateralAxis = proceduralAxisIndex(proceduralVertex?.lateralAxis, proceduralSourceAxis === 0 ? 2 : 0)
-  const caudalUniforms = proceduralVertex?.type === 'caudal-vertex' && proceduralBounds ? {
-    phase: { value: 0 },
-    speed: { value: 0 },
-    turn: { value: 0 },
-    burst: { value: 0 },
-    minSource: { value: proceduralAxisMin(proceduralBounds, proceduralSourceAxis) },
-    maxSource: { value: proceduralAxisMax(proceduralBounds, proceduralSourceAxis) },
-    sourceAxis: { value: proceduralSourceAxis },
-    lateralAxis: { value: proceduralLateralAxis },
-    tailAtMaxZ: { value: proceduralVertex.tailAtMaxZ ? 1 : 0 },
-    amplitude: { value: proceduralVertex.amplitude ?? 0.16 },
-    waveTravel: { value: proceduralVertex.waveTravel ?? 5.2 },
-    flexStart: { value: proceduralVertex.flexStart ?? 0.18 },
-    flexFull: { value: proceduralVertex.flexFull ?? 0.82 },
-    turnStrength: { value: proceduralVertex.turnStrength ?? 0.22 },
-    burstAmplitude: { value: proceduralVertex.burstAmplitude ?? 0.55 },
-    // A clamped remora's bend onto its host (source units at the tail; 0 otherwise).
-    hug: { value: 0 },
-    hugStart: { value: RIDE_BEND_START },
-  } : null
-  const molaMaskUniforms = proceduralVertex?.type === 'mola-mask-vertex' && proceduralBounds ? {
-    phase: { value: 0 },
-    speed: { value: 0 },
-    turn: { value: 0 },
-    burst: { value: 0 },
-    finRotationRadians: { value: proceduralVertex.finRotationRadians ?? 0.46 },
-    dorsalRootYZ: { value: new THREE.Vector2(...(proceduralVertex.dorsalRootYZ ?? [0, -0.08716])) },
-    analRootYZ: { value: new THREE.Vector2(...(proceduralVertex.analRootYZ ?? [0, 0.14121])) },
-    dorsalPhaseOffset: { value: proceduralVertex.dorsalPhaseOffset ?? 0 },
-    analPhaseOffset: { value: proceduralVertex.analPhaseOffset ?? 1.08 },
-    analPhaseRate: { value: proceduralVertex.analPhaseRate ?? 0.91 },
-    pectoralAmplitude: { value: proceduralVertex.pectoralAmplitude ?? 0.014 },
-    clavusAmplitude: { value: proceduralVertex.clavusAmplitude ?? 0.016 },
-    turnStrength: { value: proceduralVertex.turnStrength ?? 0.012 },
-    burstAmplitude: { value: proceduralVertex.burstAmplitude ?? 0.38 },
-    ...(() => {
-      const { frame, inverse } = molaMaskFrame(proceduralVertex)
-      const finWaveTravel = proceduralVertex.finWaveTravel ?? 0
-      const bases = finWaveTravel > 0 ? molaFinBases(geometry, frame) : null
-      return {
-        frame: { value: frame },
-        frameInverse: { value: inverse },
-        finWaveTravel: { value: finWaveTravel },
-        dorsalSpan: { value: bases?.dorsal ?? new THREE.Vector2() },
-        analSpan: { value: bases?.anal ?? new THREE.Vector2() },
-        analAmplitudeScale: { value: proceduralVertex.analAmplitudeScale ?? 1 },
-        caudalBurstAmplitude: { value: proceduralVertex.caudalBurstAmplitude ?? 0 },
-        caudalBeatRate: { value: proceduralVertex.caudalBeatRate ?? 1 },
-      }
-    })(),
-  } : null
-  // disc-wave-vertex (docs/procedural/disc-wave.md): a ray's wings beat up and down together,
-  // the wave travelling front to back across the chord and the tips lagging the root. Lengths
-  // are in the model's source units (1 = 1 m by the contract).
-  const discWaveUniforms = proceduralVertex?.type === 'disc-wave-vertex' && proceduralBounds ? {
-    phase: { value: 0 },
-    speed: { value: 0 },
-    turn: { value: 0 },
-    burst: { value: 0 },
-    amplitude: { value: proceduralVertex.amplitude ?? 0.2 },
-    waveTravel: { value: proceduralVertex.waveTravel ?? 0.6 },
-    spanLag: { value: proceduralVertex.spanLag ?? 0.9 },
-    downFraction: { value: proceduralVertex.downFraction ?? 0.42 },
-    marginRampPower: { value: proceduralVertex.marginRampPower ?? 1.6 },
-    idleAmplitudeFloor: { value: proceduralVertex.idleAmplitudeFloor ?? 0.5 },
-    burstAmplitude: { value: proceduralVertex.burstAmplitude ?? 0.4 },
-    turnStrength: { value: proceduralVertex.turnStrength ?? 0.35 },
-    heave: { value: proceduralVertex.heave ?? 0.06 },
-    tailAmplitude: { value: proceduralVertex.tailAmplitude ?? 0.05 },
-    span: { value: discWaveSpan(geometry) },
-  } : null
-  // foil-flap-vertex (docs/procedural/foil-flap.md): a turtle's fore-flippers stroke down and
-  // back together from the shoulders, each blade twisting ahead of the stroke, in groups with
-  // glides between (src/utils/foilFlap.js); the hind flippers trail as rudders. Lengths in the
-  // model's source units (1 = 1 m by the contract).
-  const foilFlapUniforms = proceduralVertex?.type === 'foil-flap-vertex' && proceduralBounds ? {
-    phase: { value: 0 },
-    speed: { value: 0 },
-    turn: { value: 0 },
-    burst: { value: 0 },
-    glide: { value: 0 },
-    strokeRadians: { value: proceduralVertex.strokeRadians ?? 0.7 },
-    strokeAxisSweep: { value: proceduralVertex.strokeAxisSweep ?? 0.35 },
-    downFraction: { value: proceduralVertex.downFraction ?? 0.38 },
-    twistRadians: { value: proceduralVertex.twistRadians ?? 0.5 },
-    twistLead: { value: proceduralVertex.twistLead ?? 0.6 },
-    sweepRadians: { value: proceduralVertex.sweepRadians ?? 0.15 },
-    sweepLead: { value: proceduralVertex.sweepLead ?? 1.2 },
-    glideBack: { value: proceduralVertex.glideBackRadians ?? 0.9 },
-    glideDown: { value: proceduralVertex.glideDownRadians ?? 0.2 },
-    rudderRadians: { value: proceduralVertex.rudderRadians ?? 0.35 },
-    trimRadians: { value: proceduralVertex.trimRadians ?? 0.08 },
-    turnStrength: { value: proceduralVertex.turnStrength ?? 0.3 },
-    burstAmplitude: { value: proceduralVertex.burstAmplitude ?? 0.3 },
-    idleAmplitudeFloor: { value: proceduralVertex.idleAmplitudeFloor ?? 0.6 },
-    ...(() => {
-      const rig = foilFlapRig(geometry, proceduralVertex)
-      return {
-        foreRoot: { value: rig.foreRoot },
-        foreSpan: { value: rig.foreSpan },
-        hindRoot: { value: rig.hindRoot },
-      }
-    })(),
-  } : null
-  const proceduralUniforms = caudalUniforms ?? molaMaskUniforms ?? discWaveUniforms ?? foilFlapUniforms
-
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uFishLightMaskTime = maskUniforms.uTime
-    if (situationalLight) bindFishShadowUniforms(shader, maskUniforms.uShadowSelf)
-    shader.uniforms.uRimColor = { value: rimColor }
-    shader.uniforms.uRimIntensity = { value: rimIntensity }
-    shader.uniforms.uRimPower = { value: rimPower }
-    if (surfaceUniforms) {
-      shader.uniforms.uSurfaceNoiseStrength = surfaceUniforms.noiseStrength
-      shader.uniforms.uSurfaceNoiseScale = surfaceUniforms.noiseScale
-      shader.uniforms.uSurfaceNoiseOffset = surfaceUniforms.noiseOffset
-      shader.uniforms.uSurfaceAdjust = surfaceUniforms.adjust
-    }
-    if (caudalUniforms) {
-      shader.uniforms.uProceduralPhase = caudalUniforms.phase
-      shader.uniforms.uProceduralSpeed = caudalUniforms.speed
-      shader.uniforms.uProceduralTurn = caudalUniforms.turn
-      shader.uniforms.uProceduralBurst = caudalUniforms.burst
-      shader.uniforms.uProceduralMinSource = caudalUniforms.minSource
-      shader.uniforms.uProceduralMaxSource = caudalUniforms.maxSource
-      shader.uniforms.uProceduralSourceAxis = caudalUniforms.sourceAxis
-      shader.uniforms.uProceduralLateralAxis = caudalUniforms.lateralAxis
-      shader.uniforms.uProceduralTailAtMaxZ = caudalUniforms.tailAtMaxZ
-      shader.uniforms.uProceduralAmplitude = caudalUniforms.amplitude
-      shader.uniforms.uProceduralWaveTravel = caudalUniforms.waveTravel
-      shader.uniforms.uProceduralFlexStart = caudalUniforms.flexStart
-      shader.uniforms.uProceduralFlexFull = caudalUniforms.flexFull
-      shader.uniforms.uProceduralTurnStrength = caudalUniforms.turnStrength
-      shader.uniforms.uProceduralBurstAmplitude = caudalUniforms.burstAmplitude
-      shader.uniforms.uProceduralHug = caudalUniforms.hug
-      shader.uniforms.uProceduralHugStart = caudalUniforms.hugStart
-    }
-    if (molaMaskUniforms) {
-      shader.uniforms.uMolaPhase = molaMaskUniforms.phase
-      shader.uniforms.uMolaSpeed = molaMaskUniforms.speed
-      shader.uniforms.uMolaTurn = molaMaskUniforms.turn
-      shader.uniforms.uMolaBurst = molaMaskUniforms.burst
-      shader.uniforms.uMolaFinRotationRadians = molaMaskUniforms.finRotationRadians
-      shader.uniforms.uMolaDorsalRootYZ = molaMaskUniforms.dorsalRootYZ
-      shader.uniforms.uMolaAnalRootYZ = molaMaskUniforms.analRootYZ
-      shader.uniforms.uMolaDorsalPhaseOffset = molaMaskUniforms.dorsalPhaseOffset
-      shader.uniforms.uMolaAnalPhaseOffset = molaMaskUniforms.analPhaseOffset
-      shader.uniforms.uMolaAnalPhaseRate = molaMaskUniforms.analPhaseRate
-      shader.uniforms.uMolaPectoralAmplitude = molaMaskUniforms.pectoralAmplitude
-      shader.uniforms.uMolaClavusAmplitude = molaMaskUniforms.clavusAmplitude
-      shader.uniforms.uMolaTurnStrength = molaMaskUniforms.turnStrength
-      shader.uniforms.uMolaBurstAmplitude = molaMaskUniforms.burstAmplitude
-      shader.uniforms.uMolaFrame = molaMaskUniforms.frame
-      shader.uniforms.uMolaFrameInverse = molaMaskUniforms.frameInverse
-      shader.uniforms.uMolaFinWaveTravel = molaMaskUniforms.finWaveTravel
-      shader.uniforms.uMolaDorsalSpan = molaMaskUniforms.dorsalSpan
-      shader.uniforms.uMolaAnalSpan = molaMaskUniforms.analSpan
-      shader.uniforms.uMolaAnalAmplitudeScale = molaMaskUniforms.analAmplitudeScale
-      shader.uniforms.uMolaCaudalBurstAmplitude = molaMaskUniforms.caudalBurstAmplitude
-      shader.uniforms.uMolaCaudalBeatRate = molaMaskUniforms.caudalBeatRate
-    }
-    if (discWaveUniforms) {
-      shader.uniforms.uDiscPhase = discWaveUniforms.phase
-      shader.uniforms.uDiscSpeed = discWaveUniforms.speed
-      shader.uniforms.uDiscTurn = discWaveUniforms.turn
-      shader.uniforms.uDiscBurst = discWaveUniforms.burst
-      shader.uniforms.uDiscAmplitude = discWaveUniforms.amplitude
-      shader.uniforms.uDiscWaveTravel = discWaveUniforms.waveTravel
-      shader.uniforms.uDiscSpanLag = discWaveUniforms.spanLag
-      shader.uniforms.uDiscDownFraction = discWaveUniforms.downFraction
-      shader.uniforms.uDiscRampPower = discWaveUniforms.marginRampPower
-      shader.uniforms.uDiscIdleFloor = discWaveUniforms.idleAmplitudeFloor
-      shader.uniforms.uDiscBurstAmplitude = discWaveUniforms.burstAmplitude
-      shader.uniforms.uDiscTurnStrength = discWaveUniforms.turnStrength
-      shader.uniforms.uDiscHeave = discWaveUniforms.heave
-      shader.uniforms.uDiscTailAmplitude = discWaveUniforms.tailAmplitude
-      shader.uniforms.uDiscSpan = discWaveUniforms.span
-    }
-    if (foilFlapUniforms) {
-      shader.uniforms.uFoilPhase = foilFlapUniforms.phase
-      shader.uniforms.uFoilSpeed = foilFlapUniforms.speed
-      shader.uniforms.uFoilTurn = foilFlapUniforms.turn
-      shader.uniforms.uFoilBurst = foilFlapUniforms.burst
-      shader.uniforms.uFoilGlide = foilFlapUniforms.glide
-      shader.uniforms.uFoilStroke = foilFlapUniforms.strokeRadians
-      shader.uniforms.uFoilAxisSweep = foilFlapUniforms.strokeAxisSweep
-      shader.uniforms.uFoilDownFraction = foilFlapUniforms.downFraction
-      shader.uniforms.uFoilTwist = foilFlapUniforms.twistRadians
-      shader.uniforms.uFoilTwistLead = foilFlapUniforms.twistLead
-      shader.uniforms.uFoilSweep = foilFlapUniforms.sweepRadians
-      shader.uniforms.uFoilSweepLead = foilFlapUniforms.sweepLead
-      shader.uniforms.uFoilGlideBack = foilFlapUniforms.glideBack
-      shader.uniforms.uFoilGlideDown = foilFlapUniforms.glideDown
-      shader.uniforms.uFoilRudder = foilFlapUniforms.rudderRadians
-      shader.uniforms.uFoilTrim = foilFlapUniforms.trimRadians
-      shader.uniforms.uFoilTurnStrength = foilFlapUniforms.turnStrength
-      shader.uniforms.uFoilBurstAmplitude = foilFlapUniforms.burstAmplitude
-      shader.uniforms.uFoilIdleFloor = foilFlapUniforms.idleAmplitudeFloor
-      shader.uniforms.uFoilForeRoot = foilFlapUniforms.foreRoot
-      shader.uniforms.uFoilForeSpan = foilFlapUniforms.foreSpan
-      shader.uniforms.uFoilHindRoot = foilFlapUniforms.hindRoot
-    }
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-varying vec3 vFishWorldPosition;
-${surfaceUniforms ? 'varying vec3 vFishBodyPosition;' : ''}
-${caudalUniforms ? `uniform float uProceduralPhase;
-uniform float uProceduralSpeed;
-uniform float uProceduralTurn;
-uniform float uProceduralBurst;
-uniform float uProceduralMinSource;
-uniform float uProceduralMaxSource;
-uniform float uProceduralSourceAxis;
-uniform float uProceduralLateralAxis;
-uniform float uProceduralTailAtMaxZ;
-uniform float uProceduralAmplitude;
-uniform float uProceduralWaveTravel;
-uniform float uProceduralFlexStart;
-uniform float uProceduralFlexFull;
-uniform float uProceduralTurnStrength;
-uniform float uProceduralBurstAmplitude;
-uniform float uProceduralHug;
-uniform float uProceduralHugStart;
-float proceduralAxisValue(vec3 value, float axis) {
-  return axis < 0.5 ? value.x : (axis < 1.5 ? value.y : value.z);
-}
-void proceduralAddAxis(inout vec3 value, float axis, float offset) {
-  if (axis < 0.5) value.x += offset;
-  else if (axis < 1.5) value.y += offset;
-  else value.z += offset;
-}
-void proceduralAdjustNormal(inout vec3 value, float sourceAxis, float lateralAxis, float slope) {
-  float lateralComponent = proceduralAxisValue(value, lateralAxis);
-  if (sourceAxis < 0.5) value.x -= slope * lateralComponent;
-  else if (sourceAxis < 1.5) value.y -= slope * lateralComponent;
-  else value.z -= slope * lateralComponent;
-  value = normalize(value);
-}
-void proceduralFishCurve(float sourceCoord, out float lateralOffset, out float lateralSlope) {
-  float bodyLength = max(0.0001, uProceduralMaxSource - uProceduralMinSource);
-  float tail01FromMin = (sourceCoord - uProceduralMinSource) / bodyLength;
-  float tail01FromMax = (uProceduralMaxSource - sourceCoord) / bodyLength;
-  float tail01 = clamp(mix(tail01FromMax, tail01FromMin, uProceduralTailAtMaxZ), 0.0, 1.0);
-  float flexRange = max(0.0001, uProceduralFlexFull - uProceduralFlexStart);
-  float flexT = clamp((tail01 - uProceduralFlexStart) / flexRange, 0.0, 1.0);
-  float flex = flexT * flexT * (3.0 - 2.0 * flexT);
-  float dTailDz = mix(-1.0, 1.0, uProceduralTailAtMaxZ) / bodyLength;
-  float dFlexDz = (tail01 > uProceduralFlexStart && tail01 < uProceduralFlexFull)
-    ? (6.0 * flexT * (1.0 - flexT) / flexRange) * dTailDz
-    : 0.0;
-  float wavePhase = uProceduralPhase - tail01 * uProceduralWaveTravel;
-  float wave = sin(wavePhase);
-  float dWaveDz = cos(wavePhase) * (-uProceduralWaveTravel * dTailDz);
-  float stroke = uProceduralAmplitude
-    * mix(0.42, 1.0, uProceduralSpeed)
-    * (1.0 + uProceduralBurst * uProceduralBurstAmplitude);
-  lateralOffset = wave * stroke * flex + uProceduralTurn * uProceduralTurnStrength * flex * flex;
-  lateralSlope = stroke * (dWaveDz * flex + wave * dFlexDz)
-    + uProceduralTurn * uProceduralTurnStrength * 2.0 * flex * dFlexDz;
-}
-// A clamped remora's rear body bent onto its host: toward its own up (the disc side) by
-// uProceduralHug at the tail, easing in from uProceduralHugStart as (t - start)^2 so the head
-// and disc stay put. Mirrors rideBendProfile in fishSwim.js.
-float proceduralVerticalAxis() {
-  return 3.0 - uProceduralSourceAxis - uProceduralLateralAxis;
-}
-void proceduralHugCurve(float sourceCoord, out float hugOffset, out float hugSlope) {
-  float bodyLength = max(0.0001, uProceduralMaxSource - uProceduralMinSource);
-  float tail01FromMin = (sourceCoord - uProceduralMinSource) / bodyLength;
-  float tail01FromMax = (uProceduralMaxSource - sourceCoord) / bodyLength;
-  float tail01 = clamp(mix(tail01FromMax, tail01FromMin, uProceduralTailAtMaxZ), 0.0, 1.0);
-  float hugRange = max(0.0001, 1.0 - uProceduralHugStart);
-  float hugT = clamp((tail01 - uProceduralHugStart) / hugRange, 0.0, 1.0);
-  float dTailDz = mix(-1.0, 1.0, uProceduralTailAtMaxZ) / bodyLength;
-  hugOffset = uProceduralHug * hugT * hugT;
-  hugSlope = uProceduralHug * 2.0 * hugT / hugRange * dTailDz;
-}` : ''}${molaMaskUniforms ? `attribute vec4 color_1;
-uniform float uMolaPhase;
-uniform float uMolaSpeed;
-uniform float uMolaTurn;
-uniform float uMolaBurst;
-uniform float uMolaFinRotationRadians;
-uniform vec2 uMolaDorsalRootYZ;
-uniform vec2 uMolaAnalRootYZ;
-uniform float uMolaDorsalPhaseOffset;
-uniform float uMolaAnalPhaseOffset;
-uniform float uMolaAnalPhaseRate;
-uniform float uMolaPectoralAmplitude;
-uniform float uMolaClavusAmplitude;
-uniform float uMolaTurnStrength;
-uniform float uMolaBurstAmplitude;
-uniform mat3 uMolaFrame;
-uniform mat3 uMolaFrameInverse;
-uniform float uMolaFinWaveTravel;
-uniform vec2 uMolaDorsalSpan;
-uniform vec2 uMolaAnalSpan;
-attribute float molaFinRoot;
-uniform float uMolaAnalAmplitudeScale;
-uniform float uMolaCaudalBurstAmplitude;
-uniform float uMolaCaudalBeatRate;
-// Where a vertex sits along a rippling fin (0 leading edge, 1 trailing); span is (front, back).
-float molaFinT(vec2 span, float forward) {
-  return clamp((span.x - forward) / max(0.00001, span.x - span.y), 0.0, 1.0);
-}
-// White/grey is deliberately reserved for pectorals. Removing its shared value leaves the
-// exclusive red/green/blue dorsal, anal, and clavus weights.
-vec4 molaMaskWeights() {
-  vec3 mask = clamp(color_1.rgb, 0.0, 1.0);
-  float pectoral = min(mask.r, min(mask.g, mask.b));
-  return vec4(max(0.0, mask.r - pectoral), max(0.0, mask.g - pectoral), max(0.0, mask.b - pectoral), pectoral);
-}
-// Each fin's turn at this vertex (m is in the Mola's frame), and the root it turns about.
-// Shared by the position and the normal so a turned fin is lit as turned.
-void molaFinAngles(vec3 m, vec4 weights, out float dorsalAngle, out float analAngle, out vec2 dorsalRoot, out vec2 analRoot) {
-  float speedStroke = mix(0.42, 1.0, uMolaSpeed);
-  float burstStroke = 1.0 + uMolaBurst * uMolaBurstAmplitude;
-  // A rippling (balistiform) fin lags its phase from leading to trailing edge and turns about
-  // its own base line; with no wave (the Mola) each fin swings whole about its fixed root.
-  dorsalRoot = uMolaDorsalRootYZ;
-  analRoot = uMolaAnalRootYZ;
-  float dorsalLag = 0.0;
-  float analLag = 0.0;
-  if (uMolaFinWaveTravel > 0.0) {
-    float dorsalT = molaFinT(uMolaDorsalSpan, m.x);
-    float analT = molaFinT(uMolaAnalSpan, m.x);
-    // Each vertex turns about the body surface under it (see molaFinBases()).
-    dorsalRoot = vec2(0.0, molaFinRoot);
-    analRoot = vec2(0.0, molaFinRoot);
-    dorsalLag = dorsalT * uMolaFinWaveTravel;
-    analLag = analT * uMolaFinWaveTravel;
-  }
-  float dorsalRotation = sin(uMolaPhase + uMolaDorsalPhaseOffset - dorsalLag) * uMolaFinRotationRadians * speedStroke * burstStroke;
-  float analRotation = sin(uMolaPhase * uMolaAnalPhaseRate + uMolaAnalPhaseOffset - analLag) * uMolaFinRotationRadians * speedStroke * burstStroke * uMolaAnalAmplitudeScale;
-  // Quintic easing retains the painter's continuous gradient while holding the first few root
-  // loops gentler still: no dead-zone hinge, and zero first/second derivative at the attachment.
-  float dorsal = weights.x;
-  float anal = weights.y;
-  dorsalAngle = dorsal * dorsal * dorsal * (dorsal * (dorsal * 6.0 - 15.0) + 10.0) * dorsalRotation;
-  analAngle = anal * anal * anal * (anal * (anal * 6.0 - 15.0) + 10.0) * analRotation;
-}
-// Turns the normal with its fin (about the forward axis), so lighting follows the stroke.
-void proceduralMolaNormal(inout vec3 normalValue) {
-  vec3 m = uMolaFrame * position;
-  vec3 n = uMolaFrame * normalValue;
-  float dorsalAngle;
-  float analAngle;
-  vec2 dorsalRoot;
-  vec2 analRoot;
-  molaFinAngles(m, molaMaskWeights(), dorsalAngle, analAngle, dorsalRoot, analRoot);
-  float angle = dorsalAngle + analAngle;
-  float c = cos(angle);
-  float s = sin(angle);
-  n = vec3(n.x, n.y * c - n.z * s, n.y * s + n.z * c);
-  normalValue = uMolaFrameInverse * n;
-}
-void proceduralMolaMotion(inout vec3 value) {
-  // Work in the Mola's raw frame (+X forward, +Y lateral, +Z down); identity for the Mola.
-  value = uMolaFrame * value;
-  vec4 weights = molaMaskWeights();
-  float clavus = weights.z;
-  float pectoral = weights.w;
-  float speedStroke = mix(0.42, 1.0, uMolaSpeed);
-  float dorsalAngle;
-  float analAngle;
-  vec2 dorsalRoot;
-  vec2 analRoot;
-  molaFinAngles(value, weights, dorsalAngle, analAngle, dorsalRoot, analRoot);
-  // Raw X maps to the Mola's forward axis. Each fin rotates in raw Y/Z about its own root,
-  // creating a real tip arc instead of a side-to-side translation.
-  float dorsalCos = cos(dorsalAngle);
-  float dorsalSin = sin(dorsalAngle);
-  float dorsalY = value.y - dorsalRoot.x;
-  float dorsalZ = value.z - dorsalRoot.y;
-  value.y = dorsalRoot.x + dorsalY * dorsalCos - dorsalZ * dorsalSin;
-  value.z = dorsalRoot.y + dorsalY * dorsalSin + dorsalZ * dorsalCos;
-  float analCos = cos(analAngle);
-  float analSin = sin(analAngle);
-  float analY = value.y - analRoot.x;
-  float analZ = value.z - analRoot.y;
-  value.y = analRoot.x + analY * analCos - analZ * analSin;
-  value.z = analRoot.y + analY * analSin + analZ * analCos;
-  float side = value.x < 0.0 ? -1.0 : 1.0;
-  float pectoralStroke = sin(uMolaPhase * 0.82 + side * 0.72) * uMolaPectoralAmplitude * speedStroke;
-  value.z += pectoral * pectoralStroke;
-  value.x += pectoral * side * uMolaTurn * uMolaTurnStrength;
-  if (uMolaCaudalBurstAmplitude > 0.0) {
-    // A balistiform tail: still while the fins cruise, beating side to side in a burst and
-    // leaning into turns.
-    float tail = clavus * clavus * (3.0 - 2.0 * clavus);
-    value.y += tail * sin(uMolaPhase * uMolaCaudalBeatRate) * uMolaCaudalBurstAmplitude * uMolaBurst;
-    value.y += tail * uMolaTurn * uMolaTurnStrength;
-  } else {
-    // The clavus is a restrained rear rudder, never a shark tail.
-    value.x += clavus * sin(uMolaPhase * 0.57 + 0.45) * uMolaClavusAmplitude * speedStroke;
-    value.z += clavus * uMolaTurn * uMolaTurnStrength;
-  }
-  value = uMolaFrameInverse * value;
-}` : ''}${discWaveUniforms ? `attribute vec4 color_1;
-uniform float uDiscPhase;
-uniform float uDiscSpeed;
-uniform float uDiscTurn;
-uniform float uDiscBurst;
-uniform float uDiscAmplitude;
-uniform float uDiscWaveTravel;
-uniform float uDiscSpanLag;
-uniform float uDiscDownFraction;
-uniform float uDiscRampPower;
-uniform float uDiscIdleFloor;
-uniform float uDiscBurstAmplitude;
-uniform float uDiscTurnStrength;
-uniform float uDiscHeave;
-uniform float uDiscTailAmplitude;
-uniform vec2 uDiscSpan;
-// The wingbeat: 1 at the top of the stroke, -1 at the bottom. The downstroke (the power
-// stroke) takes uDiscDownFraction of the cycle and the recovery the rest, each eased, so the
-// wings press down quickly and lift back slowly. slope is d(beat)/d(angle).
-float discBeat(float angle, out float slope) {
-  float down = clamp(uDiscDownFraction, 0.05, 0.95);
-  float p = fract(angle / 6.2831853);
-  float t = p < down ? p / down : (p - down) / (1.0 - down);
-  float eased = t * t * (3.0 - 2.0 * t);
-  float easedSlope = 6.0 * t * (1.0 - t) / (p < down ? down : 1.0 - down);
-  slope = (p < down ? -2.0 : 2.0) * easedSlope / 6.2831853;
-  return p < down ? 1.0 - 2.0 * eased : -1.0 + 2.0 * eased;
-}
-float discStroke() {
-  return uDiscAmplitude * mix(uDiscIdleFloor, 1.0, uDiscSpeed) * (1.0 + uDiscBurst * uDiscBurstAmplitude);
-}
-// A wing vertex's lift and its slope across the span (dy/dx). R ramps from the body to the
-// wingtip; G runs leading edge to trailing edge, so the chord carries a short wave; the tip
-// lags the root by uDiscSpanLag, so the wing curls after the stroke. A turn beats the outer
-// wing harder.
-void discWingLift(vec3 p, vec4 mask, out float lift, out float liftSlope) {
-  float r = clamp(mask.r, 0.0, 1.0);
-  float g = clamp(mask.g, 0.0, 1.0);
-  float side = p.x < 0.0 ? -1.0 : 1.0;
-  float ramp = pow(r, uDiscRampPower);
-  float rampSlope = r > 0.0 ? uDiscRampPower * pow(r, uDiscRampPower - 1.0) : 0.0;
-  float stroke = discStroke() * (1.0 + side * uDiscTurn * uDiscTurnStrength);
-  float beatSlope;
-  float beat = discBeat(uDiscPhase - g * uDiscWaveTravel - r * uDiscSpanLag, beatSlope);
-  lift = stroke * ramp * beat;
-  float rPerX = side / max(0.0001, uDiscSpan.y - uDiscSpan.x);
-  liftSlope = stroke * (rampSlope * beat - ramp * beatSlope * uDiscSpanLag) * rPerX;
-}
-// Lighting follows the beat: the normal tips with the wing's slope across the span.
-void proceduralDiscNormal(inout vec3 normalValue) {
-  float lift;
-  float liftSlope;
-  discWingLift(position, color_1, lift, liftSlope);
-  normalValue.x -= liftSlope * normalValue.y;
-  normalValue = normalize(normalValue);
-}
-void proceduralDiscMotion(inout vec3 value) {
-  vec4 mask = color_1;
-  float lift;
-  float liftSlope;
-  discWingLift(value, mask, lift, liftSlope);
-  // The wing bends rather than stretches: draw the vertex in toward the body by about the
-  // length its lift adds to the span.
-  float reach = max(0.05 * uDiscSpan.y, abs(value.x) - uDiscSpan.x);
-  float side = value.x < 0.0 ? -1.0 : 1.0;
-  value.x -= side * min(lift * lift / (2.0 * reach), 0.5 * reach);
-  value.y += lift;
-  // The body heaves a little against the wings: it rises as they press down. Riders on a
-  // manta heave with it through fishSwim.js discBodyHeave; keep the two in step.
-  float rootSlope;
-  float rootBeat = discBeat(uDiscPhase - clamp(mask.g, 0.0, 1.0) * uDiscWaveTravel, rootSlope);
-  value.y -= uDiscHeave * discStroke() * rootBeat;
-  // The tail trails the heave, its tip later than its root, and leans into turns.
-  float tail = clamp(mask.b, 0.0, 1.0);
-  float tailWeight = tail * tail;
-  value.y += tailWeight * uDiscTailAmplitude * mix(uDiscIdleFloor, 1.0, uDiscSpeed) * sin(uDiscPhase - 1.2 - tail * 2.4);
-  value.x += tailWeight * uDiscTurn * uDiscTailAmplitude * 2.0;
-}` : ''}${foilFlapUniforms ? `attribute vec4 color_1;
-uniform float uFoilPhase;
-uniform float uFoilSpeed;
-uniform float uFoilTurn;
-uniform float uFoilBurst;
-uniform float uFoilGlide;
-uniform float uFoilStroke;
-uniform float uFoilAxisSweep;
-uniform float uFoilDownFraction;
-uniform float uFoilTwist;
-uniform float uFoilTwistLead;
-uniform float uFoilSweep;
-uniform float uFoilSweepLead;
-uniform float uFoilGlideBack;
-uniform float uFoilGlideDown;
-uniform float uFoilRudder;
-uniform float uFoilTrim;
-uniform float uFoilTurnStrength;
-uniform float uFoilBurstAmplitude;
-uniform float uFoilIdleFloor;
-uniform vec3 uFoilForeRoot;
-uniform vec3 uFoilForeSpan;
-uniform vec3 uFoilHindRoot;
-vec3 foilRotate(vec3 v, vec3 axis, float angle) {
-  float c = cos(angle);
-  float s = sin(angle);
-  return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
-}
-// About a pivot for a point; a direction (a normal, isPoint 0) only turns.
-vec3 foilTurn(vec3 v, vec3 pivot, vec3 axis, float angle, float isPoint) {
-  vec3 origin = pivot * isPoint;
-  return origin + foilRotate(v - origin, axis, angle);
-}
-// Zero-slope quintic: the flipper bends out of the shoulder with no kink.
-float foilEase(float w) {
-  w = clamp(w, 0.0, 1.0);
-  return w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
-}
-// The stroke: 1 at the top, -1 at the bottom. The downstroke (the power stroke) takes
-// uFoilDownFraction of the beat and the recovery the rest, each eased. velocity is the stroke's
-// speed scaled to -1..1, negative going down.
-float foilBeat(float angle, out float velocity) {
-  float down = clamp(uFoilDownFraction, 0.05, 0.95);
-  float p = fract(angle / 6.2831853);
-  float t = p < down ? p / down : (p - down) / (1.0 - down);
-  float eased = t * t * (3.0 - 2.0 * t);
-  velocity = (p < down ? -4.0 : 4.0) * t * (1.0 - t);
-  return p < down ? 1.0 - 2.0 * eased : -1.0 + 2.0 * eased;
-}
-// One vertex (or its normal) in the rest frame: nose at -Z, +Y up. side comes from the rest
-// position; the left side is mirrored onto the right's pivots and back. R strokes, G twists,
-// B steers; black (the shell, head and neck) never moves.
-vec3 foilFlap(vec3 v, vec3 restPosition, vec4 mask, float isPoint) {
-  float stroke = foilEase(mask.r);
-  float twist = foilEase(mask.g);
-  float hind = foilEase(mask.b);
-  if (stroke + twist + hind <= 0.0) return v;
-  float side = restPosition.x < 0.0 ? -1.0 : 1.0;
-  v.x *= side;
-  float glide = clamp(uFoilGlide, 0.0, 1.0);
-  float amount = mix(uFoilIdleFloor, 1.0, uFoilSpeed) * (1.0 + uFoilBurst * uFoilBurstAmplitude);
-  float velocity;
-  float beat = foilBeat(uFoilPhase, velocity);
-  if (stroke + twist > 0.0) {
-    // A turn strokes the outer flipper harder.
-    float sideAmount = amount * (1.0 + side * uFoilTurn * uFoilTurnStrength);
-    // Twist about the blade's own span, ahead of the stroke: the leading edge pitches down
-    // going down and up coming back, flat in the glide.
-    float leadVelocity;
-    foilBeat(uFoilPhase + uFoilTwistLead, leadVelocity);
-    v = foilTurn(v, uFoilForeRoot, uFoilForeSpan, uFoilTwist * sideAmount * leadVelocity * (1.0 - glide) * twist, isPoint);
-    // Stroke about a fore-aft axis through the shoulder, tilted up at the rear so the tip goes
-    // down and back on the power stroke. The glide holds the flipper a little below level.
-    vec3 strokeAxis = vec3(0.0, sin(uFoilAxisSweep), cos(uFoilAxisSweep));
-    float strokeAngle = mix(uFoilStroke * sideAmount * beat, -uFoilGlideDown, glide);
-    v = foilTurn(v, uFoilForeRoot, strokeAxis, strokeAngle * stroke, isPoint);
-    // Sweep about the vertical: the tip's path opens into a figure-eight; the glide lays the
-    // flipper back along the shell.
-    float sweepAngle = mix(uFoilSweep * sideAmount * sin(uFoilPhase + uFoilSweepLead), -uFoilGlideBack, glide);
-    v = foilTurn(v, uFoilForeRoot, vec3(0.0, 1.0, 0.0), sweepAngle * stroke, isPoint);
-  }
-  if (hind > 0.0) {
-    // Rudders: both hind flippers yaw the same way, so mirrored the angle flips with the side.
-    v = foilTurn(v, uFoilHindRoot, vec3(0.0, 1.0, 0.0), uFoilTurn * uFoilRudder * side * hind, isPoint);
-    // A small trailing trim that follows the stroke late; it never drives.
-    float trimVelocity;
-    float trim = uFoilTrim * amount * foilBeat(uFoilPhase - 1.4, trimVelocity) * (1.0 - glide);
-    v = foilTurn(v, uFoilHindRoot, vec3(1.0, 0.0, 0.0), trim * hind, isPoint);
-  }
-  v.x *= side;
-  return v;
-}` : ''}`
-      )
-    if (caudalUniforms) {
-      // After the morph chunks, so the wave bends a morphed shape (folded spines) with the body.
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <morphnormal_vertex>',
-        `#include <morphnormal_vertex>
-float proceduralNormalOffset;
-float proceduralNormalSlope;
-proceduralFishCurve(proceduralAxisValue(position, uProceduralSourceAxis), proceduralNormalOffset, proceduralNormalSlope);
-proceduralAdjustNormal(objectNormal, uProceduralSourceAxis, uProceduralLateralAxis, proceduralNormalSlope);
-float proceduralHugNormalOffset;
-float proceduralHugNormalSlope;
-proceduralHugCurve(proceduralAxisValue(position, uProceduralSourceAxis), proceduralHugNormalOffset, proceduralHugNormalSlope);
-proceduralAdjustNormal(objectNormal, uProceduralSourceAxis, proceduralVerticalAxis(), proceduralHugNormalSlope);`
-      )
-      .replace(
-        '#include <morphtarget_vertex>',
-        `#include <morphtarget_vertex>
-float proceduralLateralOffset;
-float proceduralLateralSlope;
-proceduralFishCurve(proceduralAxisValue(transformed, uProceduralSourceAxis), proceduralLateralOffset, proceduralLateralSlope);
-proceduralAddAxis(transformed, uProceduralLateralAxis, proceduralLateralOffset);
-float proceduralHugOffset;
-float proceduralHugSlope;
-proceduralHugCurve(proceduralAxisValue(transformed, uProceduralSourceAxis), proceduralHugOffset, proceduralHugSlope);
-proceduralAddAxis(transformed, proceduralVerticalAxis(), proceduralHugOffset);`
-      )
-    }
-    if (molaMaskUniforms) {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <beginnormal_vertex>',
-          `#include <beginnormal_vertex>
-proceduralMolaNormal(objectNormal);`
-        )
-        .replace(
-          '#include <project_vertex>',
-          `proceduralMolaMotion(transformed);
-#include <project_vertex>`
-        )
-    }
-    if (discWaveUniforms) {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <beginnormal_vertex>',
-          `#include <beginnormal_vertex>
-proceduralDiscNormal(objectNormal);`
-        )
-        .replace(
-          '#include <project_vertex>',
-          `proceduralDiscMotion(transformed);
-#include <project_vertex>`
-        )
-    }
-    if (foilFlapUniforms) {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <beginnormal_vertex>',
-          `#include <beginnormal_vertex>
-objectNormal = normalize(foilFlap(objectNormal, position, color_1, 0.0));`
-        )
-        .replace(
-          '#include <project_vertex>',
-          `transformed = foilFlap(transformed, position, color_1, 1.0);
-#include <project_vertex>`
-        )
-    }
-    if (surfaceUniforms) {
-      // Undeformed source position: the pattern travels and bends with the skin.
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-vFishBodyPosition = position;`,
-      )
-    }
-    shader.vertexShader = shader.vertexShader.replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>
-vec4 fishWorldPosition = vec4(transformed, 1.0);
-#ifdef USE_INSTANCING
-fishWorldPosition = instanceMatrix * fishWorldPosition;
-#endif
-fishWorldPosition = modelMatrix * fishWorldPosition;
-vFishWorldPosition = fishWorldPosition.xyz;`
-      )
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform float uFishLightMaskTime;
-uniform vec3 uRimColor;
-uniform float uRimIntensity;
-uniform float uRimPower;
-varying vec3 vFishWorldPosition;
-${surfaceUniforms ? `varying vec3 vFishBodyPosition;
-uniform float uSurfaceNoiseStrength;
-uniform float uSurfaceNoiseScale;
-uniform vec3 uSurfaceNoiseOffset;
-uniform vec3 uSurfaceAdjust;` : ''}
-float fishMaskHash(vec3 p) {
-  p = fract(p * 0.3183099 + vec3(0.17, 0.31, 0.47));
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float fishMaskNoise(vec3 p) {
-  vec3 i = floor(p);
-  vec3 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(fishMaskHash(i + vec3(0.0, 0.0, 0.0)), fishMaskHash(i + vec3(1.0, 0.0, 0.0)), f.x),
-        mix(fishMaskHash(i + vec3(0.0, 1.0, 0.0)), fishMaskHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-    mix(mix(fishMaskHash(i + vec3(0.0, 0.0, 1.0)), fishMaskHash(i + vec3(1.0, 0.0, 1.0)), f.x),
-        mix(fishMaskHash(i + vec3(0.0, 1.0, 1.0)), fishMaskHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-    f.z
-  );
-}
-float fishMaskFbm(vec3 p) {
-  float value = 0.0;
-  float amplitude = 0.5;
-  for (int i = 0; i < 3; i++) {
-    value += fishMaskNoise(p) * amplitude;
-    p = p * 2.03 + vec3(7.1, 3.7, 5.3);
-    amplitude *= 0.5;
-  }
-  return value;
-}
-${situationalLight ? FISH_SITUATIONAL_LIGHT_PARS : ''}`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-${surfaceUniforms ? `// Apply to linear albedo, before lighting, shadows, fog and tone mapping.
-float surfaceNoise = fishMaskFbm(vFishBodyPosition * uSurfaceNoiseScale + uSurfaceNoiseOffset);
-// The three octave weights sum to 0.875: keep the multiplier centred on 1.
-diffuseColor.rgb *= 1.0 + (surfaceNoise * (2.0 / 0.875) - 1.0) * uSurfaceNoiseStrength;
-float surfaceLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-diffuseColor.rgb = max(vec3(0.0), mix(vec3(surfaceLuma), diffuseColor.rgb, uSurfaceAdjust.y));
-diffuseColor.rgb *= uSurfaceAdjust.x * vec3(1.0 + uSurfaceAdjust.z, 1.0, 1.0 - uSurfaceAdjust.z);` : ''}`,
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        situationalLight ? fishSituationalLightCall('vFishWorldPosition', 'uFishLightMaskTime') : '#include <opaque_fragment>'
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `${FISH_LIGHT_MASK_ENABLED ? `vec3 maskPos = vFishWorldPosition;
-float t = uFishLightMaskTime;
-vec3 warpedPos = maskPos;
-warpedPos.x += (fishMaskFbm(maskPos * vec3(0.18, 0.28, 0.16) + vec3(t * 0.018, -t * 0.010, 1.7)) - 0.5) * 4.8;
-warpedPos.y += (fishMaskFbm(maskPos * vec3(0.14, 0.22, 0.20) + vec3(3.1, t * 0.014, -t * 0.012)) - 0.5) * 2.6;
-warpedPos.z += (fishMaskFbm(maskPos * vec3(0.20, 0.14, 0.18) + vec3(-t * 0.012, 2.4, t * 0.016)) - 0.5) * 4.2;
-float broad = fishMaskFbm(warpedPos * vec3(0.34, 0.24, 0.30) + vec3(t * 0.020, 0.0, -t * 0.015));
-float mottled = fishMaskFbm(warpedPos * vec3(0.88, 0.52, 0.74) + vec3(4.2, -t * 0.025, t * 0.018));
-float softStripeA = sin(warpedPos.x * 0.62 + warpedPos.y * 0.38 + warpedPos.z * 0.42 + t * 0.18);
-float softStripeB = sin(warpedPos.x * -0.34 + warpedPos.y * 0.46 + warpedPos.z * 0.72 - t * 0.13);
-float brokenLight = broad * 0.58 + mottled * 0.32 + (softStripeA + softStripeB) * 0.05 + 0.05;
-float topWeight = smoothstep(-8.0, 3.0, maskPos.y);
-float lightFactor = mix(0.82, 1.08, smoothstep(0.22, 0.82, brokenLight));
-gl_FragColor.rgb *= mix(1.0, lightFactor, 0.58 * topWeight);` : ''}
-float rimAmount = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), uRimPower);
-gl_FragColor.rgb += uRimColor * rimAmount * uRimIntensity;
-#include <dithering_fragment>`
-      )
-    // The landscape's sunlight caustics on upward-facing skin (Biome.jsx passes the landscape's
-    // `caustics.fish`): the shared world-space net and clock, so the light belongs to the water
-    // and slides over the animal as it swims. Placed at begin_vertex, before the procedural
-    // motion, so it reads the body's rest position; its normal includes the wingbeat's tilt.
-    applyCaustics(shader, caustics)
-  }
-  const proceduralKey = !proceduralVertex
-    ? 'static'
-    : proceduralVertex.type === 'caudal-vertex'
-      ? `caudal-vertex:${proceduralSourceAxis}:${proceduralLateralAxis}`
-      : proceduralVertex.type === 'disc-wave-vertex' || proceduralVertex.type === 'foil-flap-vertex'
-        ? proceduralVertex.type
-        : `mola-mask-vertex:${proceduralVertex.maskAttribute ?? 'color_1'}`
-  material.customProgramCacheKey = () => `fish-light-mask:${FISH_LIGHT_MASK_ENABLED ? 'on' : 'off'}:${situationalLight ? 'situational' : 'flat'}:${rimKey}:${proceduralKey}:${surfaceUniforms ? 'surface-v1' : 'surface-off'}:${causticsCacheKey(caustics)}`
-  material.userData.fishLightMaskUniforms = maskUniforms
-  if (surfaceUniforms) material.userData.fishSurfaceUniforms = surfaceUniforms
-  if (proceduralUniforms) material.userData.proceduralFishUniforms = proceduralUniforms
-  material.needsUpdate = true
-}
-
-function applyModelMaterialSettings(root, rim = null, lodDebugColor = null, proceduralAnimation = null, alphaTest = null, alphaBlend = false, surfaceVariation = null, caustics = null) {
-  const materials = []
-  root.traverse(child => {
-    if (!child.isMesh) return
-    child.castShadow = false
-    child.receiveShadow = false
-    const list = Array.isArray(child.material) ? child.material : [child.material]
-    const clonedMaterials = list.map(material => {
-      if (!material) return material
-      const nextMaterial = material.clone()
-      // Every fish renders opaque. A model can opt into keeping its alpha-blended materials
-      // (the emperor angelfish's fins) see-through with `model.alphaBlend`, and into cutting
-      // them at `model.alphaTest` (with blending, that only drops the fully clear texels).
-      const blendsAlpha = alphaBlend && material.transparent
-      if (alphaTest != null && material.transparent) nextMaterial.alphaTest = alphaTest
-      nextMaterial.userData.alphaBlend = blendsAlpha
-      nextMaterial.transparent = blendsAlpha
-      nextMaterial.opacity = 1
-      nextMaterial.depthWrite = !blendsAlpha
-      nextMaterial.roughness = nextMaterial.roughness ?? 0.5
-      if (nextMaterial.name?.toLowerCase() === 'sardine') nextMaterial.roughness = SARDINE_MATERIAL_ROUGHNESS
-      // LOD tint is final-RGB shader-only below. Never bake diagnostic colour/emission
-      // into the material: subsequent setup clones this assignment on Reset/Exit.
-      const proceduralMeshConfig = shouldProcedurallyDeformMesh(child, proceduralAnimation) ? proceduralAnimation : null
-      applyFishLightMask(
-        nextMaterial,
-        rim,
-        proceduralMeshConfig,
-        proceduralMeshConfig ? proceduralBoundsGeometry(root, child, proceduralAnimation) : child.geometry,
-        surfaceVariation,
-        caustics,
-      )
-      if (lodDebugColor) installLodDebug(nextMaterial, lodDebugColor === LOD0_DEBUG_COLOR ? 0 : 4)
-      materials.push(nextMaterial)
-      return nextMaterial
-    })
-    child.material = Array.isArray(child.material) ? clonedMaterials : clonedMaterials[0]
-  })
-  return materials
-}
-
 // The Atlas presents the same static GLBs as the tank. Keep its specimens on the
 // exact vertex-deformation path rather than falling back to removed authored clips.
+// The specimen's materials are its own (the Atlas clones them), so the motion goes straight onto
+// them. Returns what updateProceduralVertexMaterials takes: one set of motion values.
 // eslint-disable-next-line react-refresh/only-export-components -- shared renderer helper, never a React value
 export function prepareProceduralVertexMaterials(root, proceduralAnimation) {
   if (!root || !proceduralAnimation) return []
   collectSpineMorphs(root, proceduralAnimation)
-  const materials = []
+  let values = null
   root.traverse(child => {
     if (!child.isMesh || !shouldProcedurallyDeformMesh(child, proceduralAnimation)) return
-    const boundsGeometry = proceduralBoundsGeometry(root, child, proceduralAnimation)
-    const list = Array.isArray(child.material) ? child.material : [child.material]
-    list.forEach(material => {
-      if (!material) return
-      applyFishLightMask(material, null, proceduralAnimation, boundsGeometry)
-      materials.push(material)
-    })
+    const motion = createFishMotion(proceduralAnimation, proceduralBoundsGeometry(root, child, proceduralAnimation), rig)
+    if (!motion) return
+    // Prepared a second time (React's double calls), a specimen keeps the values already handed out.
+    values ??= child.userData.fishMotion ?? motion.createValues()
+    child.userData.fishMotion = values
+    const swim = source => {
+      if (!source) return source
+      const material = toNodeMaterial(source)
+      material.positionNode = motion.positionNode
+      material.needsUpdate = true
+      return material
+    }
+    child.material = Array.isArray(child.material) ? child.material.map(swim) : swim(child.material)
   })
-  return materials
+  return values ? [values] : []
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- shared renderer helper, never a React value
-export function updateProceduralVertexMaterials(materials, { phase = 0, speed01 = 0, turn = 0, burst01 = 0, glide = 0 } = {}) {
-  materials.forEach(material => {
-    const uniforms = material?.userData?.proceduralFishUniforms
-    if (!uniforms) return
-    uniforms.phase.value = phase
-    if (uniforms.glide) uniforms.glide.value = glide
-    uniforms.speed.value = THREE.MathUtils.clamp(speed01, 0, 1)
-    uniforms.turn.value = THREE.MathUtils.clamp(turn, -1, 1)
-    uniforms.burst.value = THREE.MathUtils.clamp(burst01, 0, 1)
+export function updateProceduralVertexMaterials(motions, { phase = 0, speed01 = 0, turn = 0, burst01 = 0, glide = 0 } = {}) {
+  motions.forEach(values => {
+    values.phase.value = phase
+    if (values.glide) values.glide.value = glide
+    values.speed.value = THREE.MathUtils.clamp(speed01, 0, 1)
+    values.turn.value = THREE.MathUtils.clamp(turn, -1, 1)
+    values.burst.value = THREE.MathUtils.clamp(burst01, 0, 1)
   })
 }
 
@@ -1573,21 +601,17 @@ export function updateProceduralFinFollow(finFollow, proceduralAnimation, { phas
 
 // One stream per individual, shared by all of its material parts. Never draw from movement
 // or animation streams: adding colour variation must not change their established sequences.
-function applySurfaceVariation(materials, config, seed) {
-  if (!config) return
+function surfaceVariationForFish(config, seed) {
+  if (!config) return null
   const rand = mulberry32(seed)
-  const offset = new THREE.Vector3(rand() * 100, rand() * 100, rand() * 100)
-  const adjust = new THREE.Vector3(
-    randomRangeFromPair(rand, config.brightness, [1, 1]),
-    randomRangeFromPair(rand, config.saturation, [1, 1]),
-    randomRangeFromPair(rand, config.warmth, [0, 0]),
-  )
-  materials.forEach(material => {
-    const uniforms = material.userData.fishSurfaceUniforms
-    if (!uniforms) return
-    uniforms.noiseOffset.value.copy(offset)
-    uniforms.adjust.value.copy(adjust)
-  })
+  return {
+    noiseOffset: new THREE.Vector3(rand() * 100, rand() * 100, rand() * 100),
+    adjust: new THREE.Vector3(
+      randomRangeFromPair(rand, config.brightness, [1, 1]),
+      randomRangeFromPair(rand, config.saturation, [1, 1]),
+      randomRangeFromPair(rand, config.warmth, [0, 0]),
+    ),
+  }
 }
 
 function animationVariationForCreature(creature) {
@@ -1852,62 +876,6 @@ function curveDeformAxis(config) {
   return curveDeformAxisZ
 }
 
-function proceduralAxisIndex(axis, fallback) {
-  if (axis === 'x') return 0
-  if (axis === 'y') return 1
-  if (axis === 'z') return 2
-  return fallback
-}
-
-function proceduralAxisMin(bounds, axisIndex) {
-  if (axisIndex === 0) return bounds.min.x
-  if (axisIndex === 1) return bounds.min.y
-  return bounds.min.z
-}
-
-function proceduralAxisMax(bounds, axisIndex) {
-  if (axisIndex === 0) return bounds.max.x
-  if (axisIndex === 1) return bounds.max.y
-  return bounds.max.z
-}
-
-function shouldProcedurallyDeformMesh(mesh, proceduralAnimation) {
-  if (!['caudal-vertex', 'mola-mask-vertex', 'disc-wave-vertex', 'foil-flap-vertex'].includes(proceduralAnimation?.type)) return false
-  const name = mesh.name?.toLowerCase() ?? ''
-  if (isProceduralBodyFollower(mesh, proceduralAnimation)) return true
-  if (proceduralAnimation.bodyMeshNames?.some(bodyName => name === bodyName.toLowerCase())) return true
-  if (proceduralAnimation.bodyMeshPatterns?.some(pattern => name.includes(pattern.toLowerCase()))) return true
-  if (/pectoral|pelvic|fin|flipper|eye|jaw|mouth/.test(name)) return false
-  return true
-}
-
-// A part listed in `followBodyMeshNames` shares the body's frame (a material split such as the
-// mako's teeth or a remora's suction disc) and deforms over the body's bounds, so it moves
-// exactly with the body under it. Over its own bounds it would wave as if it were a whole fish.
-function isProceduralBodyFollower(mesh, proceduralAnimation) {
-  const name = mesh.name?.toLowerCase() ?? ''
-  return Boolean(proceduralAnimation?.followBodyMeshNames?.some(followName => name === followName.toLowerCase()))
-}
-
-function findProceduralBodyMesh(root, proceduralAnimation) {
-  const bodyNames = (proceduralAnimation?.bodyMeshNames ?? []).map(name => name.toLowerCase())
-  if (bodyNames.length === 0) return null
-  let body = null
-  root.traverse(child => {
-    if (!body && child.isMesh && bodyNames.includes(child.name?.toLowerCase() ?? '')) body = child
-  })
-  return body
-}
-
-// The geometry whose bounds parameterise a mesh's wave: its own, or the body's for a follower.
-function proceduralBoundsGeometry(root, mesh, proceduralAnimation) {
-  const source = isProceduralBodyFollower(mesh, proceduralAnimation)
-    ? (findProceduralBodyMesh(root, proceduralAnimation) ?? mesh)
-    : mesh
-  source.geometry.computeBoundingBox()
-  return source.geometry
-}
-
 // The surface-root search is a full scan of the body per fin vertex, so it runs once per model:
 // every clone of a GLB shares its fin geometries.
 const finSurfaceRootCache = new WeakMap()
@@ -2044,7 +1012,7 @@ function flutterProceduralFins(fins, config, clock, phaseOffset, speed01, burst0
       fin.side * Math.sin(finPhase * 0.7 + 0.6) * stroke * 0.55,
       fin.side * Math.sin(finPhase + 1.2) * stroke,
     ))
-    fin.mesh.quaternion.copy(fin.baseQuaternion).multiply(scratchQuat)
+    fin.mesh.quaternion.copy(finFlutterQuaternion.copy(fin.baseQuaternion).multiply(scratchQuat))
   })
 }
 
@@ -2108,7 +1076,33 @@ function applyMeshLengthVariation(root, proceduralAnimation, amount01) {
   return owned
 }
 
-function FishModel({ model, shadowCasterId = null, animation = 'idle', animationVariation, animationSpeedScaleRef = null, curveDeformInputRef = null, waveOutRef = null, debugSimulationSpeed = 1, rim = null, lodDebugColor = null, caustics = null }) {
+// Only a procedural model's separate fins move about in it; the swimming itself is in the shader.
+// Its other parts keep the matrices they have, instead of making them again every frame.
+function restStillParts(object, model, fins) {
+  if (!model?.proceduralAnimation) return
+  const moving = new Set(fins.map(fin => fin.mesh))
+  object.traverse(part => {
+    if (moving.has(part) || part.isBone) return
+    part.updateMatrix()
+    part.matrixAutoUpdate = false
+  })
+}
+
+// Plays a model's authored clips. Apart from FishModel because few models have any, and each player
+// is one more thing to run every frame.
+function ClipPlayer({ clips, object, model, animation, animationVariation, activeActionRef }) {
+  const { actions } = useAnimations(clips, object)
+  useEffect(() => {
+    if (model?.layeredAnimations) {
+      playLayeredModelAction(actions, activeActionRef, model, animation, animationVariation)
+      return
+    }
+    playModelAction(actions, activeActionRef, model, animation, animationVariation)
+  }, [actions, model, animation, animationVariation, activeActionRef])
+  return null
+}
+
+function FishModel({ model, animation = 'idle', animationVariation, animationSpeedScaleRef = null, curveDeformInputRef = null, waveOutRef = null, debugSimulationSpeed = 1, rim = null, lodDebugColor = null }) {
   const gltf = useGLTF(model.path)
   const meshLength01 = animationVariation?.meshLength01
   const { object, ownedGeometries } = useMemo(() => {
@@ -2129,9 +1123,8 @@ function FishModel({ model, shadowCasterId = null, animation = 'idle', animation
     () => collectProceduralFinFollow(object, proceduralFinMeshes, model?.proceduralAnimation),
     [object, proceduralFinMeshes, model],
   )
-  const { actions } = useAnimations(animations, object)
   const activeActionRef = useRef(null)
-  const materialsRef = useRef([])
+  const motionRef = useRef(null)
   const spineMorphs = useMemo(() => collectSpineMorphs(object, model?.proceduralAnimation), [object, model])
   const mouthMorphs = useMemo(() => collectMouthMorphs(object, model?.proceduralAnimation), [object, model])
   const curveDeformTurnRef = useRef(0)
@@ -2145,13 +1138,23 @@ function FishModel({ model, shadowCasterId = null, animation = 'idle', animation
     hasPreviousAdditive: [],
   })
 
-  useEffect(() => {
-    materialsRef.current = applyModelMaterialSettings(object, rim, lodDebugColor, model?.proceduralAnimation, model?.alphaTest ?? null, model?.alphaBlend === true, model?.surfaceVariation, caustics)
-    applySurfaceVariation(materialsRef.current, model?.surfaceVariation, animationVariation?.surfaceSeed)
-  }, [object, rim, lodDebugColor, model, animationVariation?.surfaceSeed, caustics])
+  useLayoutEffect(() => restStillParts(object, model, proceduralFinMeshes), [object, model, proceduralFinMeshes])
 
-  useFrame(({ clock }, rawDelta) => {
-    const elapsed = clock.getElapsedTime()
+  // Before the first frame draws it, so the model's own materials are never compiled.
+  useLayoutEffect(() => {
+    const dressed = dressFish(object, model, {
+      rim,
+      lodLevel: lodDebugColor ? (lodDebugColor === LOD0_DEBUG_COLOR ? 0 : 4) : null,
+      ...surfaceVariationForFish(model?.surfaceVariation, animationVariation?.surfaceSeed),
+    })
+    motionRef.current = dressed.motion
+    return () => {
+      motionRef.current = null
+      dressed.release()
+    }
+  }, [object, rim, lodDebugColor, model, animationVariation?.surfaceSeed])
+
+  useFrame((_, rawDelta) => {
     const activeAction = activeActionRef.current
     const simulationSpeed = THREE.MathUtils.clamp(
       Number.isFinite(debugSimulationSpeed) ? debugSimulationSpeed : 1,
@@ -2341,29 +1344,19 @@ function FishModel({ model, shadowCasterId = null, animation = 'idle', animation
         curveState.hasPreviousAdditive[index] = true
       })
     }
-    const materials = materialsRef.current
-    for (let i = 0; i < materials.length; i += 1) {
-      const material = materials[i]
-      const uniforms = material?.userData?.fishLightMaskUniforms
-      if (uniforms) {
-        uniforms.uTime.value = elapsed
-        uniforms.uShadowSelf.value = fishShadowSlot(shadowCasterId)
-      }
-      const proceduralUniforms = material?.userData?.proceduralFishUniforms
-      if (proceduralUniforms) {
-        // foil-flap's clock already starts per creature, and an offset would move its glide off the
-        // bottom of the stroke.
-        proceduralUniforms.phase.value = proceduralWaveClockRef.current
-          + (proceduralUniforms.glide ? 0 : (proceduralInput.phase ?? 0))
-        if (proceduralUniforms.glide) proceduralUniforms.glide.value = (proceduralInput.foilFlapState ?? foilFlapRef.current?.state)?.glide ?? 0
-        proceduralUniforms.speed.value = THREE.MathUtils.clamp(proceduralInput.speed01 ?? 0, 0, 1)
-        // The startle whip (whip01) is 0 outside a startle, leaving these as they were.
-        const whip01 = THREE.MathUtils.clamp(proceduralInput.whip01 ?? 0, 0, 1)
-        proceduralUniforms.turn.value = curveDeformTurnRef.current * (1 + whip01 * CAUDAL_WHIP_BEND_GAIN)
-        proceduralUniforms.burst.value = THREE.MathUtils.clamp(proceduralInput.burst01 ?? 0, 0, 1)
-          + whip01 * CAUDAL_WHIP_EXTRA_BURST
-        if (proceduralUniforms.hug) proceduralUniforms.hug.value = proceduralInput.hug ?? 0
-      }
+    const motion = motionRef.current
+    if (motion) {
+      // foil-flap's clock already starts per creature, and an offset would move its glide off the
+      // bottom of the stroke.
+      motion.phase.value = proceduralWaveClockRef.current + (motion.glide ? 0 : (proceduralInput.phase ?? 0))
+      if (motion.glide) motion.glide.value = (proceduralInput.foilFlapState ?? foilFlapRef.current?.state)?.glide ?? 0
+      motion.speed.value = THREE.MathUtils.clamp(proceduralInput.speed01 ?? 0, 0, 1)
+      // The startle whip (whip01) is 0 outside a startle, leaving these as they were.
+      const whip01 = THREE.MathUtils.clamp(proceduralInput.whip01 ?? 0, 0, 1)
+      motion.turn.value = curveDeformTurnRef.current * (1 + whip01 * CAUDAL_WHIP_BEND_GAIN)
+      motion.burst.value = THREE.MathUtils.clamp(proceduralInput.burst01 ?? 0, 0, 1)
+        + whip01 * CAUDAL_WHIP_EXTRA_BURST
+      if (motion.hug) motion.hug.value = proceduralInput.hug ?? 0
     }
     for (let i = 0; i < spineMorphs.length; i += 1) {
       spineMorphs[i].mesh.morphTargetInfluences[spineMorphs[i].index] = proceduralInput.spineFold ?? 1
@@ -2398,15 +1391,6 @@ function FishModel({ model, shadowCasterId = null, animation = 'idle', animation
     }
   })
 
-  useEffect(() => {
-    if (model?.proceduralAnimation) return
-    if (model?.layeredAnimations) {
-      playLayeredModelAction(actions, activeActionRef, model, animation, animationVariation)
-      return
-    }
-    playModelAction(actions, activeActionRef, model, animation, animationVariation)
-  }, [actions, model, animation, animationVariation])
-
   return (
     <group
       scale={model.scale ?? 1}
@@ -2414,11 +1398,14 @@ function FishModel({ model, shadowCasterId = null, animation = 'idle', animation
       position={model.position ?? [0, 0, 0]}
     >
       <primitive object={object} />
+      {animations.length > 0 && (
+        <ClipPlayer clips={animations} object={object} model={model} animation={animation} animationVariation={animationVariation} activeActionRef={activeActionRef} />
+      )}
     </group>
   )
 }
 
-export default function Fish({ creature, selected = false, zoomActive = false, debugSunBaskRequestId = 0, soloRuntimeRecoveryEnabled = true, hideSelectionSilhouette = false, debug = false, debugLayers = null, debugLodView = false, debugInspectorEnabled = false, debugSimulationSpeed = 1, school = null, pair = null, modelVariantKey = null, caustics = null, onClick, onReady, onRuntimeRecoveryNeeded }) {
+export default function Fish({ creature, selected = false, zoomActive = false, debugSunBaskRequestId = 0, soloRuntimeRecoveryEnabled = true, hideSelectionSilhouette = false, debug = false, debugLayers = null, debugLodView = false, debugInspectorEnabled = false, debugSimulationSpeed = 1, school = null, pair = null, modelVariantKey = null, onClick, onReady, onRuntimeRecoveryNeeded }) {
   const ref = useRef()
   const materialPass = useMemo(() => createFishMaterialPass(), [])
   useEffect(() => () => materialPass.dispose(), [materialPass])
@@ -2487,6 +1474,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   // set has an odd count in a biome/depthZone (e.g. a paired mahi died), not on the even
   // static/dev set.
   const isSoloAgent = Boolean(species) && !isSchooling
+  const isMola = useMemo(() => isMolaCreature(creature), [creature])
   const debugVisibility = useMemo(
     () => debugOverlayVisibility(debugLayers),
     [debugLayers],
@@ -2504,7 +1492,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   }, [pairFollow, isGroupFollower, species])
   const steersByRide = Boolean(hitchhiker || pairFollow)
   // Reef-associated species hang around the rocks: hover, peck and shelter (reefBehavior.js).
-  const reefConfig = useMemo(() => (isSoloAgent && !isMolaCreature(creature) ? reefProfile(species) : null), [isSoloAgent, species, creature])
+  const reefConfig = useMemo(() => (isSoloAgent && !isMola ? reefProfile(species) : null), [isSoloAgent, species, isMola])
   const reefRef = useRef(null)
   if (!reefRef.current) reefRef.current = createReefState()
   const reefPendingRetry = useRef(false)
@@ -2521,7 +1509,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   // `goalPick: 'across'`: the side of its heading the last goal lay on, so the next turns the other way.
   const goalSide = useRef(0)
   const nextAgentRetargetAt = useRef(0)
-  const agentStatus = useRef('cruise')
   const agentBehavior = useRef(null)
   const agentBehaviorStartedAt = useRef(0)
   const agentBehaviorDistance = useRef(0)
@@ -2714,7 +1701,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   useEffect(() => {
     return () => {
       unregisterFish(creature.id)
-      releaseFishShadowCaster(creature.id)
     }
   }, [creature.id])
 
@@ -2755,7 +1741,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     boundaryContacts.current = 0
     boundaryTurnSide.current = (hashString(`${creature.id ?? creature.species}:boundary-turn`) & 1) === 0 ? -1 : 1
     nextAgentRetargetAt.current = 0
-    agentStatus.current = 'cruise'
     agentBehavior.current = null
     agentBehaviorStartedAt.current = 0
     agentBehaviorDistance.current = 0
@@ -2811,10 +1796,12 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [motion])
 
+  // Drawing the fish again only matters to a model that plays clips: a procedural one takes its
+  // movement from the frame loop.
   const playAnimation = (name) => {
     if (animationRef.current === name) return
     animationRef.current = name
-    setAnimation(name)
+    if (!model?.proceduralAnimation) setAnimation(name)
   }
 
   const playSwimSfx = (type, intensity, now) => {
@@ -2829,6 +1816,24 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       schooling: isSchooling,
     })
   }
+
+  const bodyLength = creatureBodyLength(creature, swim)
+  const moves = useMemo(() => ({
+    cruise: resolveMoveAnimation(model, 'cruise'),
+    drift: resolveMoveAnimation(model, 'drift'),
+    burst: resolveMoveAnimation(model, 'burst'),
+    turnLeft: resolveMoveAnimation(model, 'turnLeft'),
+    turnRight: resolveMoveAnimation(model, 'turnRight'),
+  }), [model])
+  const feeding = useMemo(() => {
+    const config = model?.proceduralAnimation?.feeding
+    return config ? { ...FEEDING_DEFAULTS, ...config } : null
+  }, [model])
+  const rideSpeeds = useMemo(() => ({
+    idle: motion.idleSpeed * organicMotion.speedScale,
+    burst: motion.burstSpeed * organicMotion.speedScale,
+  }), [motion, organicMotion])
+  const rideFitsPrepared = useRef(false)
 
   useFrame(({ clock, camera }, rawDelta) => {
     const fish = ref.current
@@ -2851,7 +1856,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       1,
       10,
     )
-    const delta = Math.min(rawDelta, MAX_SIMULATION_RAW_DELTA) * simulationSpeed
+    // The one frame drawn to prepare a reserve's shaders can arrive with its clock behind ours, and
+    // swimming backwards in time ends in NaN.
+    const delta = THREE.MathUtils.clamp(rawDelta, 0, MAX_SIMULATION_RAW_DELTA) * simulationSpeed
     if (simulationTime.current === null) simulationTime.current = rawNow
     simulationTime.current += delta
     const now = simulationTime.current
@@ -2892,7 +1899,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
 
     const stationSpeedScale = isSchooling
       ? THREE.MathUtils.clamp(
-        1 + (swim.schoolStationGain ?? SCHOOL_STATION_GAIN) * stationError.current / Math.max(0.001, creatureBodyLength(creature, swim)),
+        1 + (swim.schoolStationGain ?? SCHOOL_STATION_GAIN) * stationError.current / Math.max(0.001, bodyLength),
         swim.schoolStationSpeedRange?.[0] ?? SCHOOL_STATION_RANGE[0],
         swim.schoolStationSpeedRange?.[1] ?? SCHOOL_STATION_RANGE[1],
       )
@@ -2903,10 +1910,14 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     // At a rock, a reef fish finishes what it is doing before it rejoins its mate or takes up
     // with a host.
     const reefAtRock = Boolean(reefConfig) && reefOwnsPose(reefRef.current)
+    // On its first frame, which a reserve draws behind the loading screen.
+    if (hitchhiker && !rideFitsPrepared.current) {
+      rideFitsPrepared.current = true
+      prepareRideFits(creature, bodyLength, hitchhiker)
+    }
     if (steersByRide && hasFollowPosition.current) {
-      const rideSpeeds = { idle: motion.idleSpeed * organicMotion.speedScale, burst: motion.burstSpeed * organicMotion.speedScale }
       if (pairFollow && pairBond && !reefAtRock) {
-        advancePairFollow(ride, creature, pairFollow, pairBond, creatureBodyLength(creature, swim), now, fish.position, rideSpeeds, rideRand.current)
+        advancePairFollow(ride, creature, pairFollow, pairBond, bodyLength, now, fish.position, rideSpeeds, rideRand.current)
       }
       if (hitchhiker && ride.stage !== 'pair' && !(reefAtRock && ride.stage === 'free')) {
         ridePoseQuaternion.copy(fish.quaternion)
@@ -2915,7 +1926,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           ride,
           creature,
           hitchhiker,
-          creatureBodyLength(creature, swim),
+          bodyLength,
           now,
           fish.position,
           ridePoseQuaternion,
@@ -2943,9 +1954,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       0.08,
       motion.idleSpeed + Math.sin(now / motion.idlePeriod + motion.bobPhase) * motion.idleDrift,
     ) * (1 + SCHOOL_ALARM_SPEED_BOOST * schoolAlarm) * stationSpeedScale
-    const driftMove = resolveMoveAnimation(model, 'drift')
+    const driftMove = moves.drift
     const hasDriftMove = swim.driftEnabled && Boolean(
-      model?.moveset?.drift && driftMove !== resolveMoveAnimation(model, 'cruise'),
+      model?.moveset?.drift && driftMove !== moves.cruise,
     )
     const isActionMoveActive = now >= actionSpeedStartAt.current && now < actionSpeedUntil.current
     // An alarmed fish does not settle into a slow glide.
@@ -2954,21 +1965,18 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       ? 1 + organicNoise.current.longitudinal * (swim.schoolFormation.driftStrength ?? 0)
       : 1
     // Feeding passes: the next one is scheduled from the fish's first frame, never at once.
-    const feeding = model?.proceduralAnimation?.feeding
     let isFeeding = false
     if (feeding) {
-      const config = { ...FEEDING_DEFAULTS, ...feeding }
-      const between = (range) => THREE.MathUtils.lerp(range[0], range[1], feedingRand.current())
-      if (feedingNextAt.current === null) feedingNextAt.current = now + between(config.interval)
+      if (feedingNextAt.current === null) feedingNextAt.current = now + between(feedingRand.current, feeding.interval)
       if (now >= feedingNextAt.current) {
-        feedingUntil.current = now + between(config.duration)
-        feedingNextAt.current = feedingUntil.current + between(config.interval)
+        feedingUntil.current = now + between(feedingRand.current, feeding.duration)
+        feedingNextAt.current = feedingUntil.current + between(feedingRand.current, feeding.interval)
       }
       isFeeding = now < feedingUntil.current
     }
     let targetVelocity = isActionMoveActive ? actionSpeedTarget.current : (isDrifting ? motion.driftSpeed : idleVelocity * individualPace)
     // Turns and drifts slow down too (a turn sets its own speed); only an escape does not.
-    if (isFeeding && now >= startleUntil.current) targetVelocity *= feeding.speedScale ?? FEEDING_DEFAULTS.speedScale
+    if (isFeeding && now >= startleUntil.current) targetVelocity *= feeding.speedScale
     const escaping = now < startleUntil.current
     let velocityResponse = isActionMoveActive ? (escaping ? THREAT_STARTLE_VELOCITY_RESPONSE : 8) : (isDrifting ? 1.2 : 2.4)
     if (riding) {
@@ -3095,7 +2103,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       if (currentForward.lengthSq() < 0.0001) currentForward.set(0, 0, -1)
       currentForward.normalize()
 
-      const bodyLength = creatureBodyLength(creature, swim)
       if (surfacing) {
         const active = advanceTurtleSurfacing(surfacing.state, swim.surfacing, now, position, currentForward,
           bodyLength, swimBounds(creature.depthZone, swim, size), surfacing.rand)
@@ -3269,7 +2276,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       }
 
       if (!agentBehavior.current && now >= nextAgentRetargetAt.current && !reefPendingRetry.current) {
-        const usesDepthResidency = isMolaCreature(creature)
+        const usesDepthResidency = isMola
         const forceSunBask = usesDepthResidency && sunBaskQueued.current
         const canSunBask = usesDepthResidency
           && (forceSunBask || (now - lastSunBaskAt.current >= MOLA_SUN_BASK_COOLDOWN
@@ -3421,7 +2428,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       tangent.normalize()
 
       const bounds = reefVisitBounds(swimBounds(creature.depthZone, swim, creature.size ?? 1), swim, agentBehavior.current, reefRef.current)
-      const schoolSoftWall = Math.max(SCHOOL_SOFT_WALL_MIN, creatureBodyLength(creature, swim) * (swim.schoolSoftWallBodyLengths ?? SCHOOL_SOFT_WALL_BODY_LENGTHS))
+      const schoolSoftWall = Math.max(SCHOOL_SOFT_WALL_MIN, bodyLength * (swim.schoolSoftWallBodyLengths ?? SCHOOL_SOFT_WALL_BODY_LENGTHS))
       const sunBaskHolding = agentBehavior.current?.type === 'sun-bask' && agentBehavior.current.stage === 'hold'
       if (sunBaskHolding) {
         boundaryContacts.current = 0
@@ -3542,7 +2549,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
                 : 0
               const gz = Math.min(Math.max(gm, horizontalFit + turnRoom), (bounds.zMax - bounds.zMin) * 0.5)
               schoolState.goal.z = THREE.MathUtils.clamp(schoolState.goal.z, bounds.zMin + gz, bounds.zMax - gz)
-              const goalHalfX = swimXRangeAtZ(bounds, schoolState.goal.z).xMax
+              const goalHalfX = halfXAt(bounds, schoolState.goal.z)
               const gx = Math.min(Math.max(gm, horizontalFit + turnRoom), goalHalfX)
               schoolState.goal.x = THREE.MathUtils.clamp(schoolState.goal.x, -goalHalfX + gx, goalHalfX - gx)
             }
@@ -3591,7 +2598,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           const horizontalReach = Math.max(0.001, schoolFormationHorizontalHalfExtent(school, creature) * packing)
           const slotX = (hz * schoolOffset.lateral + hx * schoolOffset.longitudinal) * packing
           const slotZ = (-hx * schoolOffset.lateral + hz * schoolOffset.longitudinal) * packing
-          const centroidHalfX = swimXRangeAtZ(bounds, schoolState.centroid.z).xMax
+          const centroidHalfX = halfXAt(bounds, schoolState.centroid.z)
           const roomX = slotX > 0
             ? centroidHalfX - schoolSoftWall - schoolState.centroid.x
             : schoolState.centroid.x + centroidHalfX - schoolSoftWall
@@ -3853,7 +2860,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
 
         // Species-shaped clamps on the shared swim bounds.
         let soloWallContacts = false
-        if (isMolaCreature(creature)) {
+        if (isMola) {
           boundaryContacts.current = 0
           // The mola's authored targets (front excursions, sun-bask approach) extend past the
           // shared zMax, so its forward wall sits where those targets end. The rear stays soft:
@@ -3957,7 +2964,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         // shared bounds, retargets, and fades back in. While the follow cam is on it, recovery
         // is deferred and the cam is asked to let go instead (a teleport under the camera reads
         // as a glitch).
-        if (isMolaCreature(creature)) {
+        if (isMola) {
           const deepExit = isMolaDeepZExit(fish.position, bounds, bodyLength)
           if (zoomActive && selected && deepExit && now - lastFollowRecoveryExitAt.current > 1.0) {
             lastFollowRecoveryExitAt.current = now
@@ -3988,23 +2995,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       tangent.subVectors(fish.position, previousPosition.current)
       if (tangent.lengthSq() > 0.000001) tangent.normalize()
       else tangent.copy(agentMoveDirection)
-    }
-
-    // Unpaired members of schooling species also run this solo behaviour path.
-    // Observed status must not depend on the old world-label eligibility.
-    if (isSoloAgent) {
-      const behavior = agentBehavior.current
-      agentStatus.current = ride.stage === 'pair'
-        ? `pair → ${pairFollow?.leaderId}${ride.hostId != null ? ` (follow → ${ride.hostId})` : ''}`
-        : hitchhiker && ride.stage !== 'free'
-        ? `${hitchhiker.attaches ? `ride ${ride.stage}` : 'follow'}${ride.hostId != null ? ` → ${ride.hostId}${ride.anchorIndex >= 0 ? ` #${ride.anchorIndex}` : ''}` : ''}`
-        : (behavior?.type === 'surface'
-          ? `surface ${surfacing.state.stage}`
-          : behavior?.type === 'sun-bask'
-          ? `sun-bask ${behavior.stage}`
-          : behavior?.type === 'reef'
-            ? `reef ${reefRef.current.mode} ${reefRef.current.stage}${reefRef.current.siteKind !== 'rock' ? ` ${reefRef.current.siteKind}${reefRef.current.siteAim === 'crown' ? ' crown' : ''}` : ''}${reefRef.current.stage === 'peck' ? ` ${reefRef.current.peckPhase} ×${reefRef.current.pecksLeft}` : ''}`
-            : (behavior?.type ?? 'choose-behavior'))
     }
 
     updateFishRegistry(fish, creature, swim, school, desiredDirection.current, registrySpeed, steersByRide ? ride.hostId : null)
@@ -4042,8 +3032,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     // A clamped remora fades with its host (the Mola's deep-exit recovery fade and snap).
     if (riding) runtimeRecoveryOpacity = Math.min(runtimeRecoveryOpacity, ride.opacity)
 
-    const fade = depthFadeFromScreenZ(fish.position.z)
-    materialPass.update(fish, runtimeRecoveryOpacity, THREE.MathUtils.lerp(model ? 0.45 : 0.25, 0.95, fade))
+    materialPass.update(fish, runtimeRecoveryOpacity)
 
     const pitchLimit = maxVisualPitch(creature, swim)
     if (isSoloAgent && desiredDirection.current.lengthSq() > 0.0001) {
@@ -4187,7 +3176,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         speedLabelRef.current.visible = visibility.heading
       }
       if (nameLabelRef.current) {
-        nameLabelRef.current.position.copy(fish.position).addScaledVector(up, creatureBodyLength(creature, swim) * 0.16 + 0.045)
+        nameLabelRef.current.position.copy(fish.position).addScaledVector(up, bodyLength * 0.16 + 0.045)
         nameLabelRef.current.lookAt(camera.position)
         // World-space text shrinks with distance, so far-off labels became unreadable.
         // Scale ~linearly with camera distance to hold a roughly constant on-screen size,
@@ -4199,7 +3188,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     }
 
     if (model) {
-      const smoothMolaLookAt = isSoloAgent && isMolaCreature(creature)
+      const smoothMolaLookAt = isSoloAgent && isMola
       const currentLookBehaviorKey = smoothMolaLookAt
         ? `${agentBehavior.current?.type ?? 'idle'}:${agentBehavior.current?.stage ?? agentBehavior.current?.completion ?? 'none'}`
         : ''
@@ -4208,10 +3197,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         lookBehaviorTransitionStartedAt.current = now
       }
 
-      fish.up.copy(up)
-      lookTarget.copy(fish.position).addScaledVector(pitchedForward, -1)
-      fish.lookAt(lookTarget)
-      targetLookQuaternion.copy(fish.quaternion)
+      lookAlong(targetLookQuaternion, fish.position, pitchedForward, -1)
       if (!hasBaseLookQuaternion.current) {
         baseLookQuaternion.current.copy(targetLookQuaternion)
         hasBaseLookQuaternion.current = true
@@ -4231,7 +3217,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       } else {
         baseLookQuaternion.current.copy(targetLookQuaternion)
       }
-      fish.quaternion.copy(baseLookQuaternion.current)
+      pose.copy(baseLookQuaternion.current)
       if (agentBehavior.current?.type === 'sun-bask') {
         const behavior = agentBehavior.current
         const stageElapsed = Math.max(0, now - (behavior.stageStartedAt ?? agentBehaviorStartedAt.current))
@@ -4265,7 +3251,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
                 })()
               : 0))
         bankQuaternion.setFromAxisAngle(pitchedForward, (behavior.side ?? 1) * Math.PI * 0.5 * rollAlpha)
-        fish.quaternion.premultiply(bankQuaternion)
+        pose.premultiply(bankQuaternion)
         if (behavior.stage === 'hold' || behavior.stage === 'exit') {
           const driftElapsed = Math.max(0, now - (behavior.stageStartedAt ?? agentBehaviorStartedAt.current))
           const driftIntroAlpha = behavior.stage === 'hold'
@@ -4281,11 +3267,11 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
             ? (behavior.exitStartRollDrift ?? 0) * driftFade
             : Math.sin(driftElapsed * 0.27 + motion.bobPhase * 2.3 + 1.1) * MOLA_SUN_BASK_DRIFT_ROLL_AMPLITUDE * driftFade
           bankQuaternion.setFromAxisAngle(up, yawDrift)
-          fish.quaternion.premultiply(bankQuaternion)
+          pose.premultiply(bankQuaternion)
           bankQuaternion.setFromAxisAngle(pitchedForward, rollDrift)
-          fish.quaternion.premultiply(bankQuaternion)
+          pose.premultiply(bankQuaternion)
         }
-      } else if (isMolaCreature(creature) && isDrifting) {
+      } else if (isMola && isDrifting) {
         // Idle drift has a little settling weight: only a shallow, slow roll,
         // never the deliberate surface-bask bank owned by the behavior above.
         const idleDriftRollRadians = Number.isFinite(model?.proceduralAnimation?.idleDriftRollRadians)
@@ -4297,29 +3283,27 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         const idleDriftRoll = Math.sin(now * idleDriftRollFrequency + motion.bobPhase * 1.9 + 0.6)
           * idleDriftRollRadians
         bankQuaternion.setFromAxisAngle(pitchedForward, idleDriftRoll)
-        fish.quaternion.premultiply(bankQuaternion)
+        pose.premultiply(bankQuaternion)
       }
     } else {
-      lookTarget.copy(fish.position).add(pitchedForward)
-      fish.lookAt(lookTarget)
-      fish.rotateY(Math.PI / 2)
+      lookAlong(pose, fish.position, pitchedForward, 1)
+      pose.multiply(bankQuaternion.setFromAxisAngle(up, Math.PI / 2))
     }
 
     const pitch = THREE.MathUtils.clamp(pitchedForward.y * 0.55, -0.22, 0.22)
-    if (!model) fish.rotateZ(pitch)
-    fish.up.lerp(up, 0.18)
+    if (!model) pose.multiply(bankQuaternion.setFromAxisAngle(roll, pitch))
 
     if (riding) {
       // Back to the host: the anchor pose already carries the host's pitch, bank, and roll.
-      fish.quaternion.copy(ride.quaternion)
-      if (!model) fish.quaternion.multiply(PLACEHOLDER_FROM_MODEL_FRAME)
+      pose.copy(ride.quaternion)
+      if (!model) pose.multiply(PLACEHOLDER_FROM_MODEL_FRAME)
     } else if (hitchhiker && ride.releaseBlend < 1) {
       // Just let go: unroll from the clamped pose (a flank rider starts on its side) into the
       // upright swimming pose over RIDE_RELEASE_SECONDS instead of snapping level.
       rideBlendQuaternion.copy(ride.releaseQuaternion)
       if (!model) rideBlendQuaternion.multiply(PLACEHOLDER_FROM_MODEL_FRAME)
-      ridePoseQuaternion.copy(fish.quaternion)
-      fish.quaternion.copy(rideBlendQuaternion).slerp(ridePoseQuaternion, ride.releaseBlend)
+      ridePoseQuaternion.copy(pose)
+      pose.copy(rideBlendQuaternion).slerp(ridePoseQuaternion, ride.releaseBlend)
     }
 
     if (debug && canInstanceSardine && typeof window !== 'undefined') {
@@ -4411,7 +3395,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       if (lodTransitionPending) setInstancedSardineLod(nextInstancedLod)
       if (!lodTransitionPending && nextInstancedLod && !offscreenCulled) {
         instancedEntry.position.copy(fish.position)
-        instancedEntry.quaternion.copy(fish.quaternion).normalize()
+        instancedEntry.quaternion.copy(pose).normalize()
         instancedEntry.scale = size
         // Most sardines near a predator are drawn by the instanced layer, so it needs the startle
         // tail whip too (last frame's value; the layer applies it).
@@ -4445,8 +3429,10 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         updateSardineFrustumEntry(creature.id, frustumEntry)
       }
       if (instancedSardineLod) setInstancedSardineLod(null)
-      removeSardineLod1Instance(creature.id)
-      removeSardineInstance(creature.id)
+      if (canInstanceSardine) {
+        removeSardineLod1Instance(creature.id)
+        removeSardineInstance(creature.id)
+      }
     }
 
     if (model) {
@@ -4468,7 +3454,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         let triggeredAction = false
         if (swim.turnSpeedupEnabled !== false && !reflex && turn > motion.turnTriggerThreshold) {
           const turnDuration = motion.turnActionDuration
-          const turnAnimation = resolveMoveAnimation(model, 'turnLeft')
+          const turnAnimation = moves.turnLeft
           const turnAnimationDuration = modelActionAnimationDuration(model, turnAnimation, turnDuration)
           playAnimation(turnAnimation)
           playSwimSfx('turn', THREE.MathUtils.clamp(Math.abs(turn) * 34, 0.34, 0.88), now)
@@ -4481,7 +3467,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           triggeredAction = true
         } else if (swim.turnSpeedupEnabled !== false && !reflex && turn < -motion.turnTriggerThreshold) {
           const turnDuration = motion.turnActionDuration
-          const turnAnimation = resolveMoveAnimation(model, 'turnRight')
+          const turnAnimation = moves.turnRight
           const turnAnimationDuration = modelActionAnimationDuration(model, turnAnimation, turnDuration)
           playAnimation(turnAnimation)
           playSwimSfx('turn', THREE.MathUtils.clamp(Math.abs(turn) * 34, 0.34, 0.88), now)
@@ -4494,7 +3480,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
           triggeredAction = true
         } else if (swim.burstEnabled !== false && (reflex || (Math.abs(turn) < BURST_STRAIGHT_THRESHOLD && now > nextBurstAt.current))) {
           const burstDuration = motion.burstActionDuration
-          const burstAnimation = resolveMoveAnimation(model, 'burst')
+          const burstAnimation = moves.burst
           const burstAnimationDuration = modelActionAnimationDuration(model, burstAnimation, burstDuration)
           const burstMovementDelay = modelActionMovementDelay(model, burstAnimation)
           playAnimation(burstAnimation)
@@ -4518,9 +3504,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
               driftUntil.current = now + motion.driftDuration
               nextDriftAt.current = driftUntil.current + motion.driftInterval
             }
-            playAnimation(now < driftUntil.current ? driftMove : resolveMoveAnimation(model, 'cruise'))
+            playAnimation(now < driftUntil.current ? driftMove : moves.cruise)
           } else {
-            playAnimation(resolveMoveAnimation(model, 'cruise'))
+            playAnimation(moves.cruise)
           }
         }
       } else if (now > animationHoldUntil.current) {
@@ -4529,16 +3515,16 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
             driftUntil.current = now + motion.driftDuration
             nextDriftAt.current = driftUntil.current + motion.driftInterval
           }
-          playAnimation(now < driftUntil.current ? driftMove : resolveMoveAnimation(model, 'cruise'))
+          playAnimation(now < driftUntil.current ? driftMove : moves.cruise)
         } else {
-          playAnimation(resolveMoveAnimation(model, 'cruise'))
+          playAnimation(moves.cruise)
         }
       }
 
       const activeAnimation = animationRef.current
-      if (activeAnimation === resolveMoveAnimation(model, 'burst')) {
+      if (activeAnimation === moves.burst) {
         animationSpeedScaleRef.current = THREE.MathUtils.clamp(velocity.current / Math.max(0.001, motion.burstSpeed), 0.72, 1.18)
-      } else if (activeAnimation === resolveMoveAnimation(model, 'cruise')) {
+      } else if (activeAnimation === moves.cruise) {
         animationSpeedScaleRef.current = THREE.MathUtils.clamp(velocity.current / Math.max(0.001, motion.idleSpeed), 0.62, 1.32)
       } else if (activeAnimation === driftMove) {
         animationSpeedScaleRef.current = THREE.MathUtils.clamp(velocity.current / Math.max(0.001, motion.idleSpeed), 0.28, 0.62)
@@ -4567,7 +3553,7 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         delta,
       )
       curveDeformInputRef.current.speedEase01 = curveDeformSpeedEase.current
-      curveDeformInputRef.current.burst01 = activeAnimation === resolveMoveAnimation(model, 'burst')
+      curveDeformInputRef.current.burst01 = activeAnimation === moves.burst
         ? THREE.MathUtils.clamp((animationHoldUntil.current - now) / Math.max(0.001, modelActionAnimationDuration(model, activeAnimation, motion.burstActionDuration)), 0, 1)
         : 0
       // Startle whip: full strength as the escape begins, fading to nothing as the dash ends. It
@@ -4591,9 +3577,8 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       }
       // Feeding passes: the mouth eases open while a pass lasts and shut after it (about 95% of
       // the way in easeSeconds).
-      if (model?.proceduralAnimation?.feeding) {
-        const easeSeconds = model.proceduralAnimation.feeding.easeSeconds ?? FEEDING_DEFAULTS.easeSeconds
-        mouthOpen.current = THREE.MathUtils.damp(mouthOpen.current, now < feedingUntil.current ? 1 : 0, 3 / easeSeconds, delta)
+      if (feeding) {
+        mouthOpen.current = THREE.MathUtils.damp(mouthOpen.current, now < feedingUntil.current ? 1 : 0, 3 / feeding.easeSeconds, delta)
         curveDeformInputRef.current.mouthOpen = mouthOpen.current
       }
 
@@ -4601,24 +3586,18 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
       const suppressProceduralBank = agentBehavior.current?.type === 'sun-bask' || reefPoseOwned
       const bank = suppressProceduralBank ? 0 : THREE.MathUtils.clamp(turn * 4, -MAX_MODEL_BANK, MAX_MODEL_BANK)
       bankQuaternion.setFromAxisAngle(pitchedForward, -bank)
-      fish.quaternion.premultiply(bankQuaternion)
+      pose.premultiply(bankQuaternion)
 
       previousTangent.current.copy(animationForward)
     }
+
+    fish.quaternion.copy(pose)
 
     if (isRideHost) {
       // Final pose, bank and roll included, in the model frame riders' anchors are defined in.
       ridePoseQuaternion.copy(fish.quaternion)
       if (!model) ridePoseQuaternion.multiply(MODEL_FROM_PLACEHOLDER_FRAME)
       updateFishRegistryPose(creature.id, ridePoseQuaternion, frameMove.length() / Math.max(delta, 1e-4), runtimeRecoveryOpacity, waveOutRef.current)
-    }
-
-    const shadowBodyLength = swim.bodyLengthWU * size
-    if (shadowBodyLength >= FISH_SHADOW_CASTER_MIN_BODY_LENGTH) {
-      shadowCasterQuaternion.copy(fish.quaternion)
-      if (!model) shadowCasterQuaternion.multiply(MODEL_FROM_PLACEHOLDER_FRAME)
-      shadowCasterForward.set(0, 0, -1).applyQuaternion(shadowCasterQuaternion)
-      publishFishShadowCaster(creature.id, fish.position, shadowCasterForward, shadowBodyLength, runtimeRecoveryOpacity)
     }
 
     // Snapshot this frame's kinematic state so a later remount (tank switch) resumes from here.
@@ -4642,10 +3621,26 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
   useEffect(() => {
     const fish = ref.current
     if (!fish || !selected || !debugInspectorEnabled) return undefined
+    // Unpaired members of schooling species swim on their own too, and are described as such.
+    const status = () => {
+      if (!isSoloAgent) return 'cruise'
+      const behavior = agentBehavior.current
+      return ride.stage === 'pair'
+        ? `pair → ${pairFollow?.leaderId}${ride.hostId != null ? ` (follow → ${ride.hostId})` : ''}`
+        : hitchhiker && ride.stage !== 'free'
+        ? `${hitchhiker.attaches ? `ride ${ride.stage}` : 'follow'}${ride.hostId != null ? ` → ${ride.hostId}${ride.anchorIndex >= 0 ? ` #${ride.anchorIndex}` : ''}` : ''}`
+        : (behavior?.type === 'surface'
+          ? `surface ${surfacing.state.stage}`
+          : behavior?.type === 'sun-bask'
+          ? `sun-bask ${behavior.stage}`
+          : behavior?.type === 'reef'
+            ? `reef ${reefRef.current.mode} ${reefRef.current.stage}${reefRef.current.siteKind !== 'rock' ? ` ${reefRef.current.siteKind}${reefRef.current.siteAim === 'crown' ? ' crown' : ''}` : ''}${reefRef.current.stage === 'peck' ? ` ${reefRef.current.peckPhase} ×${reefRef.current.pecksLeft}` : ''}`
+            : (behavior?.type ?? 'choose-behavior'))
+    }
     const inspect = () => ({
       creatureId: creature.id,
       speed: velocity.current * organicMotion.speedScale * WORLD_UNIT_METERS,
-      behavior: isSchooling ? 'schooling' : agentStatus.current,
+      behavior: isSchooling ? 'schooling' : status(),
       steering: desiredDirection.current.toArray(),
       steeringForces: {
         separation: boidDebugState.current.separation.length(), alignment: boidDebugState.current.alignment.length(),
@@ -4658,10 +3653,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     })
     fish.userData.inspectCreature = inspect
     return () => { if (fish.userData.inspectCreature === inspect) delete fish.userData.inspectCreature }
-  }, [selected, debugInspectorEnabled, creature.id, organicMotion.speedScale, isSchooling, school?.id, ride, reefConfig])
+  }, [selected, debugInspectorEnabled, creature.id, organicMotion.speedScale, isSchooling, school?.id, ride, reefConfig, isSoloAgent, hitchhiker, pairFollow, surfacing])
 
   const focusScale = 1
-  const bodyLength = creatureBodyLength(creature, swim)
   const showSelectedOutline = selected && debug && !hideSelectionSilhouette
   const renderModel = model && !instancedSardineLod
   const renderMolaPlaceholder = !model && species?.placeholder?.type === 'mola-mola'
@@ -4686,8 +3680,9 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
     onClick(creature, ref)
   }
 
+  // The groups that only hold things together never move, so they need no matrix made every frame.
   return (
-    <group>
+    <group matrixAutoUpdate={false}>
       {debug && (
         <>
           <line ref={forwardLineRef} geometry={forwardDebugGeometry} raycast={() => null}>
@@ -4715,30 +3710,13 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
               <lineBasicMaterial color="#7df9ff" transparent opacity={0.9} depthTest={false} depthWrite={false} />
             </line>
           ))}
-          <Text
-            ref={speedLabelRef}
-            fontSize={DEBUG_LABEL_SCALE}
-            font={DEBUG_LABEL_FONT}
-            color="#ff8fe7"
-            anchorX="center"
-            anchorY="middle"
-            depthTest={false}
-            raycast={() => null}
-          >
-            0.00 m/s
-          </Text>
-          <Text
+          <DebugLabel ref={speedLabelRef} text="0.00 m/s" fontSize={DEBUG_LABEL_SCALE} color="#ff8fe7" />
+          <DebugLabel
             ref={nameLabelRef}
+            text={`${creature.id ?? '?'} · ${creature.species ?? 'unknown'}${species?.scientificName ? `\n${species.scientificName}` : ''}`}
             fontSize={DEBUG_NAME_LABEL_SCALE}
-            font={DEBUG_LABEL_FONT}
             color="#d6f7ff"
-            anchorX="center"
-            anchorY="middle"
-            depthTest={false}
-            raycast={() => null}
-          >
-            {`${creature.id ?? '?'} · ${creature.species ?? 'unknown'}${species?.scientificName ? `\n${species.scientificName}` : ''}`}
-          </Text>
+          />
         </>
       )}
       <group
@@ -4750,16 +3728,15 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
         {/* Tap target only. Hidden, not zero-opacity: three.js still draws and depth-sorts a
             transparent opacity-0 mesh, which was one draw call per fish (281 of ~360 in the
             Open Sea). Raycasting ignores `visible`, so taps still land on it. */}
-        <mesh visible={false} userData={{ interactionProxy: true }}>
+        <mesh visible={false} matrixAutoUpdate={false} userData={{ interactionProxy: true }}>
           <boxGeometry args={proxyDimensions} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} color="#000000" />
         </mesh>
-        <group ref={modelRootRef}>
+        <group ref={modelRootRef} matrixAutoUpdate={false}>
           {renderModel ? (
             <FishModel
               key={`${model.path}:${lodDebugColor ?? 'normal'}:${rimColor ?? 'none'}`}
               model={model}
-              shadowCasterId={creature.id}
               animation={animation}
               animationVariation={animationVariation}
               animationSpeedScaleRef={animationSpeedScaleRef}
@@ -4768,7 +3745,6 @@ export default function Fish({ creature, selected = false, zoomActive = false, d
               debugSimulationSpeed={debugSimulationSpeed}
               rim={fresnelRim}
               lodDebugColor={lodDebugColor}
-              caustics={caustics}
             />
           ) : renderMolaPlaceholder ? (
             <MolaMolaPlaceholder

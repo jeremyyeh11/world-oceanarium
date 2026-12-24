@@ -8,6 +8,55 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
+## v0.53.0 — Lighting redesign on a new renderer
+
+Status: clean `v0.53.0` (2026-12-24), accepted from `v0.53.0-dev_5`, branch `feat/painted-water`, which continues
+`feat/webgpu-renderer`, [PR #207](https://github.com/jeremyyeh11/world-oceanarium/pull/207).
+`dev_3` drew whole reserves in a cel look; it is archived (`docs/cel-look.md`). Replaces `v0.52.0-dev_1`
+(`feat/lighting-redesign`), the same redesign on the old renderer, which was never released; this bucket covers both.
+Contract, settings and measurements: `docs/lighting.md`. No physical phone has been measured.
+
+### Lighting and water
+
+- All three reserves gain a sun with soft shadows, ambient occlusion and a new underwater surface with
+  a sky window, a mirrored rim and moving ripples. The surface alone is lightly painted: calm ripples in a
+  few soft-edged tones. It mirrors the water, not the reef or the animals.
+- The sun has a size: a shadow is crisp where a thing touches what it shades and blurs with distance. `dev_5`
+  also evens out sun and soft light and takes the edge off the caustics, as `dev_4` looked harsh.
+- Water is one medium in every reserve: red light goes first, it darkens toward the sea bed and with
+  distance, and far rocks melt into it.
+- Caustics are part of the sun's light in The Reefs and The Shallows, so they fall on sand, rock, coral
+  and animals alike and stop in shadow. The painted fish light pools and shade are gone.
+- Wet backs and silvery scales reflect the painted sky and water. Models stay faceted.
+- Colour is about a quarter softer in every reserve than in the first preview.
+- The fake sun beams are gone from The Reefs and The Shallows, and so are the two full-screen CSS tints
+  that darkened the lower part of every reserve.
+
+### Rendering
+
+- three is r188. Every 3D view runs on its `WebGPURenderer`, with its WebGL 2 backend where WebGPU is
+  missing. Fish, corals, seagrass, water, bubbles and effects are rewritten as TSL, one version for
+  both. `?renderer=webgl` forces the fallback.
+- Fish of a species share materials, and four or more alike are drawn in one go. Shaders are built in
+  the background while the loading screen shows.
+- Phones and tablets use a smaller shadow map and lighter contact shade, with no glow.
+- Every device steps the quality down by itself when frames run long: contact shade and glow first,
+  then shadow redraws and picture size. It steps back up when frames come easily.
+  `?quality=high` or `?quality=lite` holds the first step.
+- The scene is placed and searched once a frame instead of once for each of its drawings, and each fish
+  costs about half the work it did in The Open Sea, with the same behaviour. A frame there takes about a
+  quarter less processor time. A busy processor (a render in another program) still drops frames.
+- On desktop, shadows are redrawn every frame, and every second one if frames are missed.
+  Changing the quality step builds no shaders, which froze the picture for about a tenth of a second.
+- The landing screen no longer waits for the 3D code. If that code fails to download, a notice offers
+  to reload instead of leaving an empty page.
+- A lost graphics device rebuilds the canvas; a second loss soon after moves the visit to WebGL 2.
+
+### Fixes
+
+- Picking a reserve at the moment it finished loading could leave the selector stuck with every card
+  disabled.
+
 ## v0.50.3 — The Reefs opens faster
 
 Status: clean `v0.50.3` (2026-12-22), accepted from `v0.50.3-dev_1`, branch `feat/bake-coral`,

@@ -35,10 +35,11 @@ export default function EnvironmentSelector({ tanks, biomesById, speciesCountByT
     const target = listRef.current?.querySelector(`[data-tank-id="${initialTankId}"]`)
       ?? listRef.current?.querySelector('.environment-card')
     target?.focus({ preventScroll: true })
-    return () => {
-      if (pickTimer.current) window.clearTimeout(pickTimer.current)
-    }
   }, [initialTankId])
+
+  // On leaving only: a reserve that finishes loading just after a pick changes `initialTankId`, and
+  // clearing the timer then would leave every card disabled for good.
+  useEffect(() => () => window.clearTimeout(pickTimer.current), [])
 
   // Rank the tanks by where viewers look first in the grid as it is laid out now (one
   // column on a phone, more on desktop), most likely first. App loads and prefetches in

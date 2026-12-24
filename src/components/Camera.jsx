@@ -1,7 +1,7 @@
 import { useThree, useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { SURFACE_PLANE_Y } from './WaterSurface'
+import { SURFACE_PLANE_Y } from '../utils/waterSurfaceGeometry'
 import { floorHeightAt } from './Environment'
 import { pushOutOfRocks } from './rockObstacles'
 

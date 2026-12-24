@@ -2,18 +2,19 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { useEnvironmentGLTF as useGLTF } from '../hooks/useEnvironmentLoading'
 import * as THREE from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { abs, attribute, positionLocal, sin, smoothstep, uniform } from 'three/tsl'
 import { installLodDebug } from '../utils/lodDebug'
 import { getSardineInstances, getSardineLod1Instances } from './sardineInstanceRegistry'
 import { hashString } from '../utils/hash'
 import { SARDINE_MATERIAL_ROUGHNESS } from '../utils/sardineMaterials'
-import { FISH_SITUATIONAL_LIGHT_PARS, bindFishShadowUniforms, fishSituationalLightCall, supportsFishSituationalLight } from '../utils/fishSituationalLight'
+import { applyFishSkin, fishSilver } from '../utils/fishSituationalLight'
 import { SARDINE_INSTANCE_DEBUG_GLOBAL } from '../utils/debugIdentifiers'
 
 const SARDINE_LOD1_MODEL_PATH = '/models/fish/sardine/sardine_LOD1.glb'
 const SARDINE_LOD2_MODEL_PATH = '/models/fish/sardine/sardine_LOD2.glb'
 const MAX_INSTANCES_PER_VARIANT = 1024
 const SARDINE_MODEL_SCALE = 0.42
-const SARDINE_LIGHT_MASK_ENABLED = true
 
 const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0)
 const instanceMatrix = new THREE.Matrix4()
@@ -48,88 +49,41 @@ function isFiniteQuaternion(value) {
   return value && Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z) && Number.isFinite(value.w)
 }
 
-function cloneMainSardineMaterialSettings(material) {
-  if (!material) return fallbackMaterial.clone()
-  const nextMaterial = material.clone()
-  nextMaterial.transparent = false
-  nextMaterial.opacity = 1
-  nextMaterial.depthWrite = true
-  nextMaterial.depthTest = true
-  nextMaterial.roughness = SARDINE_MATERIAL_ROUGHNESS
-  nextMaterial.side = THREE.DoubleSide
-  if ('skinning' in nextMaterial) nextMaterial.skinning = false
-  return nextMaterial
+// The LODs' swimming: the detailed model's wave cut down to a sideways wiggle of the tail.
+// It bends the sardine in its own frame, before the renderer places each instance, so it hooks in
+// ahead of the instancing rather than through positionNode, which runs after it.
+class SardineWiggleMaterial extends MeshStandardNodeMaterial {
+  setupPosition(builder) {
+    const { time, amplitude, frequency, speed } = this.userData.wiggle
+    const z = positionLocal.z.toVar()
+    const tail = smoothstep(-0.08, 0.82, abs(z))
+    const wave = sin(z.mul(frequency).add(time.mul(speed)).add(attribute('instancePhase', 'float')))
+    const whip = attribute('instanceWhip', 'float').mul(WHIP_AMPLITUDE_GAIN).add(1)
+    positionLocal.x.addAssign(wave.mul(amplitude).mul(whip).mul(tail))
+    return super.setupPosition(builder)
+  }
+
+  // The wiggle is not among the nodes the renderer looks for, so say how it differs.
+  customProgramCacheKey() {
+    const { amplitude, frequency, speed } = this.userData.wiggle
+    return `${super.customProgramCacheKey()}:sardine-wiggle:${amplitude}:${frequency}:${speed}`
+  }
 }
 
-function addSardineWiggleMaterial(material, { amplitude = 0.018, frequency = 5.0, speed = 3.2 } = {}) {
-  const nextMaterial = cloneMainSardineMaterialSettings(material)
-  nextMaterial.userData.wiggleUniforms = null
-  const situationalLight = supportsFishSituationalLight(nextMaterial)
-  nextMaterial.onBeforeCompile = shader => {
-    shader.uniforms.uSardineWiggleTime = { value: 0 }
-    shader.uniforms.uSardineWiggleAmplitude = { value: amplitude }
-    shader.uniforms.uSardineWiggleFrequency = { value: frequency }
-    shader.uniforms.uSardineWiggleSpeed = { value: speed }
-    if (situationalLight) bindFishShadowUniforms(shader, { value: -1 })
-    nextMaterial.userData.wiggleUniforms = shader.uniforms
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-attribute float instancePhase;
-attribute float instanceWhip;
-uniform float uSardineWiggleTime;
-uniform float uSardineWiggleAmplitude;
-uniform float uSardineWiggleFrequency;
-uniform float uSardineWiggleSpeed;
-varying vec3 vSardineWorldPosition;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-float sardineTailMask = smoothstep(-0.08, 0.82, abs(position.z));
-float sardineWave = sin((position.z * uSardineWiggleFrequency) + (uSardineWiggleTime * uSardineWiggleSpeed) + instancePhase);
-transformed.x += sardineWave * uSardineWiggleAmplitude * (1.0 + instanceWhip * ${WHIP_AMPLITUDE_GAIN.toFixed(3)}) * sardineTailMask;`,
-      )
-      .replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>
-vec4 sardineWorldPosition = vec4(transformed, 1.0);
-#ifdef USE_INSTANCING
-sardineWorldPosition = instanceMatrix * sardineWorldPosition;
-#endif
-sardineWorldPosition = modelMatrix * sardineWorldPosition;
-vSardineWorldPosition = sardineWorldPosition.xyz;`,
-      )
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform float uSardineWiggleTime;
-varying vec3 vSardineWorldPosition;
-${situationalLight ? FISH_SITUATIONAL_LIGHT_PARS : ''}`,
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        situationalLight ? fishSituationalLightCall('vSardineWorldPosition', 'uSardineWiggleTime') : '#include <opaque_fragment>',
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `${SARDINE_LIGHT_MASK_ENABLED ? `vec3 maskPos = vSardineWorldPosition;
-float stripeA = sin(maskPos.x * 1.75 + maskPos.y * 0.85 + maskPos.z * 1.10 + uSardineWiggleTime * 0.46);
-float stripeB = sin(maskPos.x * -0.95 + maskPos.z * 2.15 - uSardineWiggleTime * 0.34);
-float lightMask = smoothstep(0.06, 0.46, stripeA + stripeB * 0.28);
-float shadowMask = smoothstep(0.08, 0.50, -stripeA + stripeB * 0.16);
-float topWeight = smoothstep(-8.0, 3.0, maskPos.y);
-float lightFactor = mix(0.68, 1.04, lightMask) * mix(0.82, 1.0, shadowMask);
-gl_FragColor.rgb *= mix(1.0, lightFactor, 0.80 * topWeight);` : ''}
-#include <dithering_fragment>`,
-      )
-  }
-  nextMaterial.customProgramCacheKey = () => `sardine-instanced-wiggle-${amplitude}-${frequency}-${speed}-whip-${WHIP_AMPLITUDE_GAIN}-light-mask-${SARDINE_LIGHT_MASK_ENABLED ? 'on' : 'off'}-${situationalLight ? 'situational' : 'flat'}`
-  nextMaterial.userData.wiggleSpeed = speed
-  nextMaterial.needsUpdate = true
-  return nextMaterial
+function addSardineWiggleMaterial(source, { amplitude = 0.018, frequency = 5.0, speed = 3.2 } = {}) {
+  const material = new SardineWiggleMaterial()
+  if (source) material.copy(source)
+  // As toNodeMaterial marks its own: still a lit surface to whoever asks.
+  material.isMeshStandardMaterial = true
+  material.transparent = false
+  material.opacity = 1
+  material.depthWrite = true
+  material.depthTest = true
+  material.roughness = SARDINE_MATERIAL_ROUGHNESS
+  material.side = THREE.DoubleSide
+  material.userData.wiggle = { time: uniform(0), amplitude, frequency, speed }
+  applyFishSkin(material, fishSilver(SARDINE_LOD1_MODEL_PATH))
+  return material
 }
 
 function extractInstancedMeshAsset(scene, source) {
@@ -243,7 +197,7 @@ function writeInstances(mesh, scratch, debugColor = null, delta = 0) {
   if (!mesh) return
   const phaseAttribute = mesh.geometry.getAttribute('instancePhase')
   const whipAttribute = mesh.geometry.getAttribute('instanceWhip')
-  const whipPhaseRate = (mesh.material?.userData?.wiggleSpeed ?? 0) * WHIP_FREQUENCY_BOOST
+  const whipPhaseRate = (mesh.material?.userData?.wiggle?.speed ?? 0) * WHIP_FREQUENCY_BOOST
   const { entries, ids, count } = scratch
 
   for (let i = 0; i < count; i += 1) {
@@ -289,13 +243,15 @@ function prepareMesh(node) {
   if (!node.geometry.getAttribute('instanceWhip')) {
     node.geometry.setAttribute('instanceWhip', new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_VARIANT), 1))
   }
+  // There from the first draw: the shader is built once, with or without a colour per instance.
+  if (!node.instanceColor) node.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_VARIANT * 3).fill(1), 3)
   for (let i = 0; i < MAX_INSTANCES_PER_VARIANT; i += 1) node.setMatrixAt(i, hiddenMatrix)
   node.instanceMatrix.needsUpdate = true
 }
 
 function updateWiggleTime(material, elapsedTime) {
-  const uniforms = material?.userData?.wiggleUniforms
-  if (uniforms?.uSardineWiggleTime) uniforms.uSardineWiggleTime.value = elapsedTime
+  const wiggle = material?.userData?.wiggle
+  if (wiggle) wiggle.time.value = elapsedTime
 }
 
 export default function SardineInstancedLayer({ debugLodView = false, debugStatsEnabled = false }) {

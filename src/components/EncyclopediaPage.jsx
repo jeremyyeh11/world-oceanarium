@@ -13,9 +13,11 @@ import { hashString } from '../utils/hash'
 import { mulberry32 } from './fishSwim'
 import Environment from './Environment'
 import OceanBubbles from './OceanBubbles'
+import { useRenderer } from '../utils/createRenderer'
 import SceneLighting from './SceneLighting'
 import UnderwaterFX from './UnderwaterFX'
-import WaterSurface from './WaterSurface'
+import RendererNotice from './RendererNotice'
+import WaterCeiling from './WaterCeiling'
 import {
   prepareProceduralFinFollow,
   prepareProceduralVertexMaterials,
@@ -751,8 +753,9 @@ function prepareAtlasSway(scene, sway) {
     mesh.geometry = addSwayAttributes(mesh.geometry.clone(), own
       ? { origin, direction, amplitude: sway.bend * own, reach: own, phase: 0, up, flexFrom: sway.flexFrom, swell: sway.swell === true }
       : { origin, direction, amplitude: sway.bend * height, reach, phase: 0 })
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    materials.forEach(material => applyCoralSway(material, sway))
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map(material => applyCoralSway(material, sway))
+      : applyCoralSway(mesh.material, sway)
   }
 }
 
@@ -907,8 +910,13 @@ function ModelAsset({ species, adultSpecies = species, pose, companion = null })
 // at the 12.96px this readout uses, its 5/S shapes overlap 53% against
 // Pixelify's 75% — so the accurate figure is back.
 const HUMAN_SCALE_METERS = 1.65
+// Drawn straight to the canvas, without the reserves' LightingPipeline, so the renderer smooths edges.
+const ATLAS_RENDERER = { antialias: true }
 
 function SpeciesModel({ species }) {
+  // Its own renderer beside the paused tank's: GPU resources can't be shared between two canvases'
+  // renderers anyway, and closing the Atlas gives everything back.
+  const { canvasKey, gl, failed } = useRenderer(ATLAS_RENDERER)
   const pose = viewPoseForSpecies(species)
   const cameraPosition = atlasCameraPosition(pose)
   const companions = ATLAS_COMPANIONS_BY_SPECIES[species?.id] ?? []
@@ -918,15 +926,16 @@ function SpeciesModel({ species }) {
     ...companions.map(companion => speciesForSex(speciesForLifeStage(species, companion.lifeStage), companion.sex)?.model?.path),
   ].filter(Boolean))])
 
+  if (failed) return <RendererNotice />
   return (
-    <Canvas camera={{ position: cameraPosition, fov: pose.fov }} dpr={[1, 1.5]} gl={{ preserveDrawingBuffer: true }}>
+    <Canvas key={canvasKey} camera={{ position: cameraPosition, fov: pose.fov }} dpr={[1, 1.5]} gl={gl} shadows="percentage">
       <AtlasCamera species={species} pose={pose} />
       <SceneLighting biome="ocean" />
       <Environment biome="ocean" />
       <OceanBubbles count={22} depthTest={false} maxY={-0.75} minY={-3.15} opacityScale={0.72} renderOrder={8} sizeScale={1.1} />
       <directionalLight position={[4, 5, 6]} intensity={2.8} />
       <directionalLight position={[-5, 1, -4]} intensity={0.8} color="#7bcfff" />
-      <WaterSurface biome="ocean" />
+      <WaterCeiling />
       <UnderwaterFX biome="ocean" />
       {/* No stand-in while a model loads: the stage stays empty until the real one is in. */}
       <Suspense fallback={null}>

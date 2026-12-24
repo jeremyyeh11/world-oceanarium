@@ -5,10 +5,7 @@
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { build } from 'esbuild'
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
-const require = createRequire(import.meta.url)
 const seconds = Number(process.argv[2] ?? 300)
 const seed = process.argv[3] ?? '0'
 const verify = process.argv.includes('--verify') || Boolean(process.env.RAY_ASSERT)
@@ -41,14 +38,14 @@ const result = await build({
   banner: { js: `const __rayJSX=globalThis.${key}.jsx; const __rayFragment=Symbol('fragment');` },
   define: { 'import.meta.env.DEV': 'false' },
   plugins: [{ name: 'renderless-fish-frame', setup(build) {
-    build.onResolve({ filter: /^(three)(\/.*)?$/ }, args => ({ path: pathToFileURL(require.resolve(args.path)).href, external: true }))
-    build.onResolve({ filter: /^(react|@react-three\/fiber|@react-three\/drei)$|\/hooks\/(useEnvironmentLoading|useOceanAudio)$|^\.\/WaterSurface$/ }, args => ({ path: args.path, namespace: 'frame-stub' }))
+    build.onResolve({ filter: /^(three)(\/.*)?$/ }, args => ({ path: import.meta.resolve(args.path), external: true }))
+    build.onResolve({ filter: /^(react|@react-three\/fiber|@react-three\/drei)$|\/hooks\/(useEnvironmentLoading|useOceanAudio)$|^\.\/DebugLabel$/ }, args => ({ path: args.path, namespace: 'frame-stub' }))
     build.onLoad({ filter: /.*/, namespace: 'frame-stub' }, args => {
-      if (args.path === 'react') return { contents: `const h=globalThis.${key}; export const useRef=h.useRef,useMemo=h.useMemo,useState=h.useState,useEffect=h.useEffect;` }
+      if (args.path === 'react') return { contents: `const h=globalThis.${key}; export const useRef=h.useRef,useMemo=h.useMemo,useState=h.useState,useEffect=h.useEffect,useLayoutEffect=h.useEffect;` }
+      if (args.path.endsWith('DebugLabel')) return { contents: 'export default ()=>null;' }
       if (args.path === '@react-three/fiber') return { contents: `export const useFrame=globalThis.${key}.useFrame;` }
-      if (args.path === '@react-three/drei') return { contents: `export const Billboard=()=>null,Text=()=>null,useAnimations=()=>({actions:{}});` }
+      if (args.path === '@react-three/drei') return { contents: `export const useAnimations=()=>({actions:{}});` }
       if (args.path.endsWith('useOceanAudio')) return { contents: 'export const triggerFishSwimSound=()=>{};' }
-      if (args.path.endsWith('WaterSurface')) return { contents: 'export const SURFACE_PLANE_Y=4.6;' }
       return { contents: 'export const useEnvironmentGLTF=()=>{throw new Error("Rendering should not execute in frame test")};' }
     })
   }}],

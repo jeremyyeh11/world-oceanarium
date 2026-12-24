@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createEnvironmentLoader } from '../src/loading/environmentLoader.js'
 import { createEnvironmentManifests, ENVIRONMENT_MANIFESTS } from '../src/loading/environmentManifest.js'
 import { SPECIES, TANKS } from '../src/data/species.js'
-import { compileEnvironmentScene } from '../src/loading/compileEnvironmentScene.js'
+import { compileEnvironmentScene, holdScene } from '../src/loading/compileEnvironmentScene.js'
 import { runSlicedPreparation } from '../src/loading/runSlicedPreparation.js'
 
 const asset = name => ({ key: `gltf:${name}`, url: name, kind: 'gltf', estimatedBytes: 10 })
@@ -287,18 +287,78 @@ for (const tank of TANKS) for (const id of tank.species) assert.ok(SPECIES.some(
   assert.deepEqual(retired, ['c'])
   f.loader.dispose()
 }
+// A renderer that queues work as three's compileAsync does: the scene is walked at once, its hook
+// runs with the work list in reach, and the work itself waits for finish().
+function compilingRenderer(objects) {
+  const renderer = Object.assign(Object.create({
+    render(scene, camera) { renderer.drawn.push([scene, camera]) },
+  }), {
+    drawingPipeline: Object.create({ isCulled: () => true }), drawn: [], calls: 0, built: [], target: null, mrt: null,
+    getRenderTarget: () => renderer.target, getMRT: () => renderer.mrt,
+    async compileAsync(scene, camera) {
+      renderer.calls++
+      const queue = renderer._compilationPromises = []
+      scene.onBeforeRender?.(renderer, scene, camera)
+      for (const object of objects) if (object.visible && !renderer.drawingPipeline.isCulled(object)) queue.push(object.name)
+      renderer._compilationPromises = null
+      await gate
+      renderer.built.push(...queue)
+    },
+  })
+  let finish
+  const gate = new Promise(resolve => { finish = resolve })
+  return { renderer, finish }
+}
 {
-  const hidden = { visible: false }, visible = { visible: true }
-  const scene = { traverse: fn => [hidden, visible].forEach(fn) }
-  const camera = {}
-  let compiled = 0
-  const renderer = { compile(s, c) { assert.equal(s, scene); assert.equal(c, camera); assert.equal(hidden.visible, true); compiled++ },
-    compileAsync() { throw new Error('Unsafe async material polling must not run') } }
-  compileEnvironmentScene(renderer, scene, camera)
-  assert.equal(compiled, 1); assert.equal(hidden.visible, false); assert.equal(visible.visible, true)
-  renderer.compile = () => { throw new Error('compile failure') }
-  assert.throws(() => compileEnvironmentScene(renderer, scene, camera), /compile failure/)
+  const hidden = { name: 'hidden', visible: false }, light = { name: 'light', visible: false, isLight: true }
+  const lod = { name: 'lod', visible: true, isLOD: true, autoUpdate: true }
+  const objects = [hidden, light, lod, ...[1, 2, 3, 4].map(n => ({ name: `rock${n}`, visible: true }))]
+  const hook = () => {}
+  const scene = { traverse: fn => objects.forEach(fn), onBeforeRender: hook }
+  const { renderer, finish } = compilingRenderer(objects)
+  const { promise } = compileEnvironmentScene(renderer, scene, {})
+  assert.equal(hidden.visible, false); assert.equal(light.visible, false); assert.equal(lod.autoUpdate, true)
+  assert.equal(scene.onBeforeRender, hook, 'the scene is handed back at once, not when the shaders are done')
+  assert.equal(renderer.drawingPipeline.isCulled(), true)
+  finish(); await promise
+  assert.deepEqual([...renderer.built].sort(), ['hidden', 'lod', 'rock1', 'rock2', 'rock3', 'rock4'],
+    'hidden and culled objects are prepared, each once across the queues, and hidden lights are not')
+
+  const left = compilingRenderer(objects)
+  const abandoned = compileEnvironmentScene(left.renderer, scene, {})
+  abandoned.cancel(); left.finish(); await abandoned.promise
+  assert.deepEqual(left.renderer.built, [], 'leaving a reserve drops its remaining work')
+
+  const broken = compilingRenderer(objects)
+  Object.defineProperty(broken.renderer, 'compileAsync', { value: () => { throw new Error('compile failure') } })
+  assert.throws(() => compileEnvironmentScene(broken.renderer, scene, {}), /compile failure/)
   assert.equal(hidden.visible, false, 'Visibility restored even when shader preparation fails')
+  assert.equal(scene.onBeforeRender, hook)
+}
+{
+  const objects = [{ name: 'rock', visible: true }]
+  const scene = { traverse: fn => objects.forEach(fn) }, quad = {}, camera = {}, mirror = {}
+  const { renderer, finish } = compilingRenderer(objects)
+  const draw = renderer.render
+  const hold = holdScene(renderer, scene)
+  renderer.render(scene, camera)
+  assert.equal(renderer.calls + renderer.drawn.length, 0, 'nothing is drawn or prepared while a scene is being built')
+  const captured = hold.capture(() => {
+    renderer.render(scene, camera); renderer.render(scene, camera); renderer.render(quad, camera)
+    renderer.target = {}; renderer.render(scene, mirror); renderer.target = null
+  })
+  assert.deepEqual(renderer.drawn.map(([drawn]) => drawn), [quad], 'full-screen passes go through, the scene does not')
+  finish()
+  assert.equal(await captured, 2, 'each pass that draws the scene is prepared, once')
+  renderer.render(scene, camera)
+  assert.equal(renderer.drawn.length, 1, 'held until release')
+  hold.release()
+  assert.equal(renderer.render, draw)
+
+  const failing = holdScene(renderer, scene)
+  renderer.compileAsync = async () => { throw new Error('compile failure') }
+  await assert.rejects(failing.capture(() => renderer.render(scene, camera)), /compile failure/)
+  failing.release()
 }
 // A failed speculative source must not poison a later foreground Atlas consumer.
 for (const consumer of ['read', 'lease']) {

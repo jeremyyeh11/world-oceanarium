@@ -2,11 +2,9 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import * as THREE from 'three'
+import { normalView, output, positionLocal, positionViewDirection, setCurrentStack, stack } from 'three/tsl'
 import { build } from 'esbuild'
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
-const require = createRequire(import.meta.url)
 const key = '__fishDebugTest'
 const h = { frames: [], effects: [], cleanups: [], setters: [], lines: [], texts: [], groups: [] }
 globalThis[key] = h
@@ -17,7 +15,7 @@ h.useState = initial => {
   h.setters.push(setter)
   return [setter.initial, value => setter.values.push(value)]
 }
-h.useEffect = effect => h.effects.push(effect)
+h.useEffect = h.useLayoutEffect = effect => h.effects.push(effect)
 h.jsx = (type, props, ...children) => {
   if (!['group', 'mesh', 'line', 'debug-text'].includes(type)) return null
   const object = type === 'line' ? new THREE.Line(props.geometry, new THREE.LineBasicMaterial())
@@ -34,21 +32,20 @@ h.jsx = (type, props, ...children) => {
   return object
 }
 const result = await build({
-  stdin: { contents: `export {default as Fish, applyModelMaterialSettings} from './src/components/Fish.jsx'; export {getSardineLod0Stats} from './src/components/sardineInstanceRegistry.js'; export {addSardineWiggleMaterial} from './src/components/SardineInstancedLayer.jsx'; export {pruneFishRuntime} from './src/components/fishRuntimeStore.js';`, resolveDir: resolve('.') },
+  stdin: { contents: `export {default as Fish, prepareProceduralVertexMaterials, updateProceduralVertexMaterials} from './src/components/Fish.jsx'; export {dressFish} from './src/components/fishMaterials.js'; export {getSardineLod0Stats} from './src/components/sardineInstanceRegistry.js'; export {addSardineWiggleMaterial} from './src/components/SardineInstancedLayer.jsx'; export {pruneFishRuntime} from './src/components/fishRuntimeStore.js';`, resolveDir: resolve('.') },
   bundle: true, write: false, format: 'esm', platform: 'node', jsxFactory: '__debugJSX', jsxFragment: '__debugFragment',
   banner: { js: `const __debugJSX=globalThis.${key}.jsx; const __debugFragment=Symbol('fragment');` },
   define: { 'import.meta.env.DEV': 'false' },
   plugins: [{ name: 'frame-dependencies', setup(b) {
-    b.onLoad({ filter: /components[\\/]Fish\.jsx$/ }, async args => ({ contents: (await readFile(args.path, 'utf8')) + '\nexport { applyModelMaterialSettings };', loader: 'jsx' }))
     b.onLoad({ filter: /components[\\/]SardineInstancedLayer\.jsx$/ }, async args => ({ contents: (await readFile(args.path, 'utf8')) + '\nexport { addSardineWiggleMaterial };', loader: 'jsx' }))
-    b.onResolve({ filter: /^three(\/.*)?$/ }, args => ({ path: pathToFileURL(require.resolve(args.path)).href, external: true }))
-    b.onResolve({ filter: /^(react|@react-three\/fiber|@react-three\/drei)$|\/hooks\/(useEnvironmentLoading|useOceanAudio)$|^\.\/WaterSurface$/ }, args => ({ path: args.path, namespace: 'stub' }))
+    b.onResolve({ filter: /^three(\/.*)?$/ }, args => ({ path: import.meta.resolve(args.path), external: true }))
+    b.onResolve({ filter: /^(react|@react-three\/fiber|@react-three\/drei)$|\/hooks\/(useEnvironmentLoading|useOceanAudio)$|^\.\/DebugLabel$/ }, args => ({ path: args.path, namespace: 'stub' }))
     b.onLoad({ filter: /.*/, namespace: 'stub' }, args => {
-      if (args.path === 'react') return { contents: `const h=globalThis.${key}; export const useRef=h.useRef,useMemo=h.useMemo,useState=h.useState,useEffect=h.useEffect;` }
+      if (args.path === 'react') return { contents: `const h=globalThis.${key}; export const useRef=h.useRef,useMemo=h.useMemo,useState=h.useState,useEffect=h.useEffect,useLayoutEffect=h.useLayoutEffect;` }
       if (args.path === '@react-three/fiber') return { contents: `export const useFrame=fn=>globalThis.${key}.frames.push(fn);` }
-      if (args.path === '@react-three/drei') return { contents: `export const Text='debug-text',useAnimations=()=>({actions:{}});` }
+      if (args.path === '@react-three/drei') return { contents: `export const useAnimations=()=>({actions:{}});` }
+      if (args.path.endsWith('DebugLabel')) return { contents: `export default 'debug-text';` }
       if (args.path.endsWith('useOceanAudio')) return { contents: 'export const triggerFishSwimSound=()=>{};' }
-      if (args.path.endsWith('WaterSurface')) return { contents: 'export const SURFACE_PLANE_Y=4.6;' }
       return { contents: 'export const useEnvironmentGLTF=()=>{throw new Error("Do not render GLBs in frame test")};' }
     })
   } }],
@@ -60,34 +57,55 @@ const original = new THREE.MeshStandardMaterial({ color: '#507fb1', emissive: '#
 const mesh = new THREE.Mesh(new THREE.BoxGeometry(), original)
 modelRoot.add(mesh)
 const authored = { colour: original.color.toArray(), emissive: original.emissive.toArray(), intensity: original.emissiveIntensity }
-const allocated = []
-for (const colour of [null, '#454545', null, '#ff4fd8', null, '#454545', null]) {
-  allocated.push(...runtime.applyModelMaterialSettings(modelRoot, null, colour))
+const model = { path: '/models/fish/test/test.glb', scale: 1 }
+for (const lodLevel of [null, 0, null, 4, null]) {
+  const dressed = runtime.dressFish(modelRoot, model, { lodLevel })
   assert.deepEqual(mesh.material.color.toArray(), authored.colour, 'LOD on/off never bakes tint into colour')
   assert.deepEqual(mesh.material.emissive.toArray(), authored.emissive, 'LOD on/off never bakes glow into emissive')
   assert.equal(mesh.material.emissiveIntensity, authored.intensity)
-  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }
-  mesh.material.onBeforeCompile(shader, {})
-  assert.equal(shader.fragmentShader.includes('float debugLevel'), Boolean(colour), 'normal shader restored on every off path')
-  assert.doesNotMatch(shader.fragmentShader, /lit \+= vec3\(0\.42, 0\.86, 1\.1\)/, 'ordinary GLB shader never adds the artificial cyan backlight rim')
-  assert.match(shader.fragmentShader, /lit \*= 1\.0 - back \* 0\.7 \* facing/, 'backlit silhouette shading remains')
-  assert.equal(shader.uniforms.uRimIntensity.value, 0, 'ordinary GLB has no debug selection rim')
+  assert.equal(Boolean(mesh.material.outputNode), lodLevel !== null, 'normal shader restored on every off path, with no rim')
+  dressed.release()
+  assert.equal(mesh.material, original, 'the model gets its own material back')
 }
-// Same shared lighting on actual instanced sardine material; no glow at an LOD swap.
-const instanced = runtime.addSardineWiggleMaterial(original)
-const instancedShader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }
-instanced.onBeforeCompile(instancedShader, {})
-assert.doesNotMatch(instancedShader.fragmentShader, /lit \+= vec3\(0\.42, 0\.86, 1\.1\)/, 'instanced sardines also lose the artificial rim')
-assert.match(instancedShader.fragmentShader, /lit \*= 1\.0 - back \* 0\.7 \* facing/)
-assert.match(instancedShader.vertexShader, /uSardineWiggleTime/, 'sardine wiggle is retained')
-instanced.dispose()
-// The separate explicit debug outline is not part of this removal.
-allocated.push(...runtime.applyModelMaterialSettings(modelRoot, { color: '#57c7e8', intensity: 1.65, power: 3.1 }))
-const selectedShader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }
-mesh.material.onBeforeCompile(selectedShader, {})
-assert.equal(selectedShader.uniforms.uRimIntensity.value, 1.65)
-assert.match(selectedShader.fragmentShader, /gl_FragColor.rgb \+= uRimColor \* rimAmount \* uRimIntensity/)
-allocated.forEach(material => material.dispose()); original.dispose(); mesh.geometry.dispose()
+// The separate explicit debug outline.
+const outlined = runtime.dressFish(modelRoot, model, { rim: { color: '#57c7e8', intensity: 1.65, power: 3.1 } })
+const nodesOf = root => { const nodes = []; root.traverse(node => nodes.push(node)); return nodes }
+const constantsOf = nodes => nodes.filter(node => node.isConstNode).map(node => node.value?.toArray?.() ?? node.value)
+const rimNodes = nodesOf(mesh.material.outputNode)
+assert.deepEqual(constantsOf(rimNodes), [new THREE.Color('#57c7e8').toArray(), 1, 3.1, 1.65], 'the rim has the colour, falloff and strength asked for')
+assert.ok([output, normalView, positionViewDirection].every(node => rimNodes.includes(node)), 'and is drawn over the lit colour, where the skin turns away')
+outlined.release()
+// The instanced sardines share the skin, keep their wiggle and carry no glow at an LOD swap.
+const instanced = runtime.addSardineWiggleMaterial(original, { amplitude: 0.024, frequency: 5.6, speed: 3.4 })
+assert.ok(instanced.isNodeMaterial && instanced.roughnessNode && instanced.metalnessNode)
+assert.equal(instanced.outputNode, null)
+assert.equal(instanced.userData.wiggle.speed, 3.4)
+const calmer = runtime.addSardineWiggleMaterial(original, { amplitude: 0.012, frequency: 4.2, speed: 2.8 })
+assert.notEqual(instanced.customProgramCacheKey(), calmer.customProgramCacheKey(), 'each level keeps its own wiggle')
+// The wiggle is written while the shader is being built, so stand in for the builder and read it.
+const written = stack()
+setCurrentStack(written)
+instanced.setupPosition({ object: {}, geometry: { morphAttributes: {} } })
+setCurrentStack(null)
+const wiggle = nodesOf(written).find(node => node.type === 'AssignNode' && nodesOf(node.targetNode).includes(positionLocal))
+assert.equal(wiggle?.targetNode.components, 'x', 'the body bends sideways')
+const wiggleNodes = nodesOf(wiggle.sourceNode)
+assert.ok(wiggleNodes.includes(instanced.userData.wiggle.time), 'the wiggle runs on its clock')
+assert.ok([0.024, 5.6, 3.4].every(value => constantsOf(wiggleNodes).includes(value)), 'at its own size and pace')
+const perFish = wiggleNodes.filter(node => node.getAttributeName).map(node => node.getAttributeName())
+assert.ok(perFish.includes('instancePhase') && perFish.includes('instanceWhip'), 'each fish on its own beat, with its own startle')
+instanced.dispose(); calmer.dispose()
+// The Atlas prepares its specimen in a useMemo, which React's strict mode runs twice and keeps the
+// first answer of: that one must still be what moves the specimen.
+const specimen = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 4, 1, 1, 8), new THREE.MeshStandardMaterial()))
+const swimming = { type: 'caudal-vertex', axis: 'z', amplitude: 0.1 }
+const motions = runtime.prepareProceduralVertexMaterials(specimen, swimming)
+runtime.prepareProceduralVertexMaterials(specimen, swimming)
+assert.equal(motions.length, 1)
+assert.ok(specimen.children[0].material.positionNode, 'the specimen swims in its own material')
+runtime.updateProceduralVertexMaterials(motions, { phase: 7, speed01: 0.42 })
+assert.equal(specimen.children[0].userData.fishMotion.phase.value, 7)
+original.dispose(); mesh.geometry.dispose()
 const camera = new THREE.PerspectiveCamera(61, 16 / 9, 0.1, 200)
 camera.position.set(0, -8, 80)
 camera.lookAt(0, -8, 0)

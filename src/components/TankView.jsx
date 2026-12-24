@@ -2,11 +2,16 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Camera from './Camera'
 import DiverCamera from './DiverCamera'
+import LightingPipeline from './LightingPipeline'
+import WaterCeiling from './WaterCeiling'
+import { LIGHTING_LOOKS } from '../data/lightingLooks'
+import { useRenderer } from '../utils/createRenderer'
+import { markShadows } from '../utils/markShadows'
 import Biome from './Biome'
+import RendererNotice, { RENDERER_FAILED_TEXT } from './RendererNotice'
 import DebugPanel, { DebugDataStatus, DebugReadout } from './DebugPanel'
 import PerformanceDiagnostics from './PerformanceDiagnostics'
 import { clearedDebugLayers, reservePopulation } from '../utils/debugMenu'
-import WaterSurface from './WaterSurface'
 import SceneLighting from './SceneLighting'
 import UnderwaterFX from './UnderwaterFX'
 import InfoCard from './InfoCard'
@@ -15,7 +20,7 @@ import { landscapeForTank } from '../data/landscapes'
 import { DEBUG_TOGGLE_EVENT } from '../utils/debugIdentifiers'
 import { useEnvironmentLoading } from '../hooks/useEnvironmentLoading'
 import { environmentLoader, reportEnvironmentFrame, reportRenderingPaused, reportRenderingResumed } from '../loading/environmentRuntime'
-import { compileEnvironmentScene } from '../loading/compileEnvironmentScene'
+import { holdScene } from '../loading/compileEnvironmentScene'
 
 // Full turn-around: yaw can swing all the way behind the creature (±180°) — this is the
 // "flexibility" the follow cam gains. Pitch stays modest (±30°): at large follow distances
@@ -44,55 +49,124 @@ const SEARCH_FOCUS_EVENT = 'world-oceanarium-focus-creature'
 const RECOVERY_NOTICE_DURATION_MS = 4200
 // Matches Camera.jsx's resting FOV for tanks that do not set their own.
 const DIVER_DEFAULT_FOV = 61
+// The look a reserve gets until it has its own in LIGHTING_LOOKS.
+const DEFAULT_LOOK = 'open-sea'
 
 const clampFollowOrbit = ({ yaw, pitch }) => ({
   yaw: Math.max(-MAX_FOLLOW_ORBIT_YAW, Math.min(MAX_FOLLOW_ORBIT_YAW, yaw)),
   pitch: Math.max(-MAX_FOLLOW_ORBIT_PITCH, Math.min(MAX_FOLLOW_ORBIT_PITCH, pitch)),
 })
 
-// Prepares shader variants for the mounted scene. Uploads/first draw can still cost
-// time; only the subsequent submitted frame acknowledges readiness.
-//
-// This replaces drei's <Preload all>, which does the same compile but then also
-// renders the scene six times through a CubeCamera to warm environment
-// reflections. With ~281 fish that pass dominated the cost, and this scene does
-// not need it: the environment map is a CanvasTexture built in SceneLighting and
-// the water's HDR is loaded directly, neither of which the cube pass feeds.
-//
-// Temporarily unhiding is kept from drei's approach — gl.compile only walks what
-// is visible, and the sardine LOD system hides culled fish, which are exactly the
-// ones that would otherwise stutter on first appearance.
-function WarmScene({ environmentId, assetsReady }) {
+// No reserve is worth waiting longer than this for; past it the scene is drawn as it stands and
+// whatever is still missing builds in the open. Only seconds on screen count: building can stand
+// still in a hidden tab, and the visitor would come back to a freeze.
+const PREPARE_LIMIT_S = 20
+const SETTLE_TRIES = 20
+
+function sceneSize(scene) {
+  let size = 0
+  scene.traverse(() => { size += 1 })
+  return size
+}
+
+// Holds the canvas until the mounted reserve's shaders exist (compileEnvironmentScene.js), then calls
+// `onPrepared` to start the frame loop and tells the loader once a frame is drawn. Mounted fresh
+// (keyed) per reserve, and again with a canvas rebuilt after a lost GPU. No frame runs before the
+// one captured here, so everything that looks round the scene on its first frame finds all of it.
+function WarmScene({ environmentId, ready, paused, onPrepared }) {
   const gl = useThree(state => state.gl)
   const scene = useThree(state => state.scene)
-  const camera = useThree(state => state.camera)
-  const compiled = useRef(false)
-  const frame = useRef(null)
+  const get = useThree(state => state.get)
+  const held = useRef(null)
+  const drawn = useRef(false)
+  const frames = useRef(0)
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
   const pressureElapsed = useRef(0)
 
   useLayoutEffect(() => {
-    if (!assetsReady) return undefined
-    compiled.current = false
-    try {
-      compileEnvironmentScene(gl, scene, camera)
-      compiled.current = true
-    } catch (error) {
-      environmentLoader.failActivation(environmentId, error)
+    const hold = holdScene(gl, scene)
+    held.current = hold
+    drawn.current = false
+    return () => hold.release()
+  }, [gl, scene])
+
+  useEffect(() => {
+    if (!ready) return undefined
+    const hold = held.current
+    let stopped = false
+    let frame = null
+    let timer = null
+    const nextFrame = () => new Promise(resolve => { frame = requestAnimationFrame(resolve) })
+    const finish = () => {
+      window.clearInterval(timer)
+      hold.release()
+      drawn.current = true
+      onPrepared()
     }
-    return () => { compiled.current = false; if (frame.current !== null) cancelAnimationFrame(frame.current) }
-  }, [gl, scene, camera, environmentId, assetsReady])
+    const prepare = async () => {
+      // The parts of a reserve mount one after another, each registering its building work as it
+      // comes (which takes `ready` back), so wait until nothing new has turned up for a moment.
+      let size = -1
+      for (let tries = 0; tries < SETTLE_TRIES && size !== sceneSize(scene); tries += 1) {
+        size = sceneSize(scene)
+        await nextFrame()
+        await nextFrame()
+        await nextFrame()
+        if (stopped) return
+      }
+      // The shaders ask about shadows before the first draw.
+      markShadows(scene)
+      const compiled = hold.capture(() => {
+        // fiber takes the frame's delta as this timestamp less the clock's own time, which has run on
+        // since it was last read: settle it first, or every useFrame gets a negative delta (the
+        // camera's damping then ends in NaN and the tank stays black).
+        const { advance, clock } = get()
+        clock.getDelta()
+        advance(clock.elapsedTime + 1 / 60, false)
+        // It also leaves the clock's last reading in seconds; the clock itself counts milliseconds.
+        clock.oldTime = performance.now()
+      })
+      let left = PREPARE_LIMIT_S
+      const limit = new Promise(resolve => {
+        timer = window.setInterval(() => {
+          if (!document.hidden) left -= 1
+          if (left <= 0) resolve()
+        }, 1000)
+      })
+      await Promise.race([compiled, limit])
+      if (!stopped) finish()
+    }
+    // Acknowledges a frame actually submitted, not merely a finished download or React render. A
+    // paused tank draws none, and is as ready as it gets.
+    const acknowledge = async () => {
+      frames.current = 0
+      do await nextFrame()
+      while (!stopped && !pausedRef.current && frames.current < 2)
+      if (!stopped) environmentLoader.markRendered(environmentId)
+    }
+    // Already prepared when the visitor turned to another reserve and came back before it replaced this.
+    const prepared = drawn.current ? Promise.resolve() : prepare()
+    prepared.then(() => { if (!stopped) return acknowledge() }).catch(error => {
+      if (stopped) return
+      finish()
+      environmentLoader.failActivation(environmentId, error)
+    })
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      if (frame !== null) cancelAnimationFrame(frame)
+      if (!drawn.current) hold.cancel()
+    }
+  }, [environmentId, get, onPrepared, ready, scene])
 
   useFrame((_, delta) => {
+    frames.current += 1
     pressureElapsed.current += delta
     if (delta > 0.04 || pressureElapsed.current > 0.25) {
       reportEnvironmentFrame(delta)
       pressureElapsed.current = 0
     }
-    if (!compiled.current) return
-    compiled.current = false
-    // This callback runs before R3F draws. Wait until the following RAF to acknowledge
-    // an actual submitted frame, not merely a completed download/React render.
-    frame.current = requestAnimationFrame(() => environmentLoader.markRendered(environmentId))
   })
 
   return null
@@ -206,6 +280,15 @@ function isMobileInputSurface() {
 export default function TankView({ biome, tank = null, creatures, creatureDataLoading = false, creatureDataSource = 'unknown', creatureDataError = null, tankVisitSeed = 0, hidden = false, paused = false, screenshotMode = false, diverMode = false, onExitDiverMode = null, onBack, onOpenEncyclopedia }) {
   const environmentLoading = useEnvironmentLoading()
   const [selectedCreature, setSelectedCreature] = useState(null)
+  const { canvasKey, gl, failed: rendererFailed } = useRenderer()
+  // The reserve (on this canvas) whose shaders exist. Until it is this one, no frame runs.
+  const warmKey = `${canvasKey}:${tank?.id ?? biome.id}`
+  const [preparedKey, setPreparedKey] = useState(null)
+  const showPrepared = useCallback(() => setPreparedKey(warmKey), [warmKey])
+  // This reserve's light, water and shade (docs/lighting.md).
+  const look = LIGHTING_LOOKS[tank?.id] ?? LIGHTING_LOOKS[DEFAULT_LOOK]
+  const lighting = useMemo(() => ({ density: 0.032, ...tank?.lighting, ...look }), [tank, look])
+  const landscape = landscapeForTank(tank)
   const [focusedFishRef, setFocusedFishRef] = useState(null)
   const [debugMode, setDebugMode] = useState(false)
   const [debugView, setDebugView] = useState('focused')
@@ -236,6 +319,10 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
   const zoomActive = Boolean(selectedCreature)
   const visibleDebugVisuals = debugMode && !hidden && !screenshotMode
   const visibleDebugPanel = visibleDebugVisuals
+  const environment = environmentLoading.environments[tank?.id]
+  // Files in, corals placed and creatures known: the scene is whole and can be prepared.
+  const sceneBuilt = Boolean(environment?.assetsReady) && environment.sceneTasks === 0 && !creatureDataLoading
+    && environmentLoading.requestedId === tank?.id && ['assets-ready', 'activating', 'ready'].includes(environmentLoading.phase)
   const population = useMemo(() => reservePopulation(creatures, tank, biome?.id), [creatures, tank, biome?.id])
   const canQueueDebugSunBask = debugMode && zoomActive && selectedCreature && isMolaCreature(selectedCreature)
   const selectedModel = selectedCreature ? resolveSpecies(selectedCreature)?.model ?? null : null
@@ -475,11 +562,12 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
   }
 
   // Switching tanks drops any followed creature so the new tank opens at its resting camera
-  // (the previous creature's ref belongs to the unmounting tank anyway).
+  // (the previous creature's ref belongs to the unmounting tank anyway). So does losing the GPU:
+  // the fish drawn on the lost canvas are gone, whether a new one or the notice replaces it.
   useEffect(() => {
     releaseFocus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tank?.id])
+  }, [tank?.id, canvasKey, rendererFailed])
 
   // The diver starts from the current view, so drop any followed fish and centre the stage
   // (the phone's sideways pan would otherwise offset the whole free-cam frame).
@@ -541,6 +629,13 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
     window.addEventListener(SEARCH_FOCUS_EVENT, focusFromSearch)
     return () => window.removeEventListener(SEARCH_FOCUS_EVENT, focusFromSearch)
   }, [creatures, hidden])
+
+  // Nothing on this machine can draw: say so on the loading screen rather than leave it waiting.
+  useEffect(() => {
+    if (rendererFailed && ['assets-ready', 'activating'].includes(environmentLoading.phase)) {
+      environmentLoader.failActivation(tank?.id, RENDERER_FAILED_TEXT)
+    }
+  }, [rendererFailed, environmentLoading.phase, tank?.id])
 
   // While paused nothing renders, so speculation is held back only by a hidden page or
   // Save-Data (environmentRuntime.reportRenderingPaused), re-checked as the page's
@@ -747,27 +842,27 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
         onWheel={zoomFollowWithWheel}
       >
         {/* dpr is capped rather than left at r3f's [1, 2] default. This scene is
-            fragment-bound — the water's transmission pass re-renders the opaque
-            scene, and the surface, god rays and suspended particles all overdraw —
-            so cost tracks pixel count almost linearly. At the [1, 2] default a
+            fragment-bound — contact shading and the finish touch every pixel, and the
+            surface, god rays and suspended particles all overdraw — so cost tracks pixel count almost linearly. At the [1, 2] default a
             DPR-3 phone renders 4x the fragments of 1x for detail that the CRT
             scanline film on top largely eats anyway. 1.5 matches the cap the
             encyclopedia canvas already uses. */}
         {/* Paused (hidden and its first frame already rendered), nothing renders or
-            simulates, and the WebGL context with its compiled shaders and uploaded
+            simulates, and the GPU device with its compiled shaders and uploaded
             textures survives for the next visit. A hidden tank still warming keeps
             rendering until the loader acknowledges its first frame. */}
         {/* The canvas covers the screen, not the whole stage (StageWindow); .tank-canvas
             in index.css counters the stage's pan so it stays put. Unset here so r3f's
             inline position and size give way to that rule. */}
-        <Canvas className="tank-canvas" style={{ position: undefined, width: undefined, height: undefined }} camera={{ fov: 61, near: 0.1, far: 200 }} dpr={[1, 1.5]} frameloop={paused ? 'never' : 'always'} onPointerMissed={zoomActive ? undefined : releaseFocus}>
+        {rendererFailed ? <RendererNotice /> : <Canvas key={canvasKey} className="tank-canvas" style={{ position: undefined, width: undefined, height: undefined }} camera={{ fov: 61, near: 0.1, far: 200 }} dpr={[1, 1.5]} gl={gl} shadows="percentage" frameloop={paused || preparedKey !== warmKey ? 'never' : 'always'} onPointerMissed={zoomActive ? undefined : releaseFocus}>
           <ResumeClock paused={paused} />
           {diagnosticsActive && <PerformanceDiagnostics onSample={setPerformanceStats} />}
           <StageWindow panRef={stagePanRef} maxAspect={tank?.camera?.maxStageAspect} />
-          <SceneLighting biome={biome.id} seed={tank?.seed ?? 0} paletteOverrides={tank?.lighting ?? null} />
+          <SceneLighting biome={biome.id} paletteOverrides={lighting} caustics={landscape?.caustics ?? null} />
+          <LightingPipeline look={look} hidden={hidden} />
           <Camera
             biome={biome.id}
-            landscape={landscapeForTank(tank)}
+            landscape={landscape}
             cameraSettings={tank?.camera}
             focusTarget={focusedFishRef?.current ?? null}
             focusCenterBoneName={selectedModel?.followBone ?? null}
@@ -782,14 +877,14 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
           <DiverCamera
             active={diverMode}
             biome={biome.id}
-            landscape={landscapeForTank(tank)}
+            landscape={landscape}
             fov={Number.isFinite(tank?.camera?.fov) ? tank.camera.fov : DIVER_DEFAULT_FOV}
             onExit={onExitDiverMode}
           />
           {/* Do not mount source consumers until the selected manifest has succeeded.
               This also keeps a failed initial fetch out of the Canvas error boundary;
               the UI can retry through requestEnvironment without losing the app root. */}
-          {environmentLoading.environments[tank?.id]?.assetsReady && <Biome
+          {environment?.assetsReady && <Biome
             key={tank?.id ?? biome.id}
             name={biome.id}
             tank={tank}
@@ -810,28 +905,15 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
             onCreatureReady={registerCreatureRef}
             onRuntimeRecoveryNeeded={releaseFocusForRuntimeRecovery}
           />}
-          <WaterSurface
-            biome={biome.id}
-            seed={tank?.seed ?? 0}
-            color={tank?.lighting?.surfaceColor}
-            attenuationColor={tank?.lighting?.surfaceAttenuationColor}
-          />
-          {/* A tank can turn the light shafts off (`lighting.godRays: false`, The Reefs). */}
-          <UnderwaterFX biome={biome.id} showGodRays={!zoomActive && defaultCameraSettled && tank?.lighting?.godRays !== false} />
+          <WaterCeiling key={`water-${tank?.id}`} seed={tank?.seed ?? 0} water={look.water} />
+          {/* A tank can turn the light shafts off (`lighting.godRays: false`). */}
+          <UnderwaterFX biome={biome.id} showGodRays={tank?.lighting?.godRays !== false} />
           {/* Shader preparation belongs to this mounted renderer; decoded assets alone
-              are not first-frame readiness. Hidden objects are included. Fish/coral
-              construction and texture uploads may still hitch on a cold mobile GPU.
-              Keep `warm-` distinct from Biome's key to avoid sibling-key collisions. */}
-          <WarmScene key={`warm-${tank?.id ?? biome.id}`} environmentId={tank?.id ?? biome.id}
-            assetsReady={Boolean(environmentLoading.environments[tank?.id]?.assetsReady)
-              && environmentLoading.requestedId === tank?.id
-              && ['assets-ready', 'activating'].includes(environmentLoading.phase)
-              && environmentLoading.environments[tank?.id]?.sceneTasks === 0 && !creatureDataLoading} />
-        </Canvas>
+              are not first-frame readiness. Hidden objects are included. Keep `warm-`
+              distinct from Biome's key to avoid sibling-key collisions. */}
+          <WarmScene key={`warm-${tank?.id ?? biome.id}`} environmentId={tank?.id ?? biome.id} ready={sceneBuilt} paused={paused} onPrepared={showPrepared} />
+        </Canvas>}
       </div>
-
-      <div className="tank-top-exposure" aria-hidden="true" />
-      <div className="tank-depth-absorption" aria-hidden="true" />
 
       {screenshotMode && (
         <svg className="screenshot-grain" aria-hidden="true" focusable="false">
@@ -889,8 +971,7 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
 function FocusHint() {
   return (
     // Styling lives in styles/crt.css so the readout can share the CRT tokens;
-    // only the stacking order stays here, since it has to clear the
-    // screen-space water overlays (.tank-top-exposure / .tank-depth-absorption, z 4).
+    // only the stacking order stays here.
     <div className="focus-hint" style={{ zIndex: 30 }}>
       <span className="focus-hint-title">Following fish</span>
       <span className="focus-hint-controls focus-hint-controls-desktop">scroll to zoom · drag to orbit</span>

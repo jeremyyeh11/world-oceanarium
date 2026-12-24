@@ -8,6 +8,18 @@
 // Each change is `new` (something to see or do) or `fix` (something that was wrong).
 export const VISITOR_CHANGELOG = [
   {
+    version: 'v0.53.0',
+    date: '2026-12-24',
+    title: 'New light in every reserve',
+    changes: [
+      ['new', 'Look up: the water surface ripples in soft painted tones, with the sky showing through a bright window overhead.'],
+      ['new', 'The sun casts soft shadows across the rocks, sand, corals and animals, blurring the further they fall.'],
+      ['new', 'In The Reefs and The Shallows, shifting patterns of sunlight play over the sand, the rocks and the animals.'],
+      ['new', 'The water has real depth: it darkens toward the seabed, and distant rocks and animals fade into it.'],
+      ['fix', 'Choosing a reserve just as it finished loading no longer leaves the reserve cards stuck.'],
+    ],
+  },
+  {
     version: 'v0.50.3',
     date: '2026-12-22',
     title: 'A quicker way into The Reefs',

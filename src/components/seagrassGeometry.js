@@ -1,8 +1,10 @@
 import * as THREE from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { attribute, color, mix, normalLocal, positionGeometry, positionLocal, texture, transformNormalToView, vec2, vec3 } from 'three/tsl'
 import { sandHeight, seededRandom } from '../data/landscapes.js'
 
 // Scenery only: thin ribbon leaves, not a stocked species or a solid fish obstacle.
-// Each chunk shares one segmented plane and one material. Only the sway clock changes per frame.
+// Every chunk shares one segmented plane and one material. Only the sway clock changes per frame.
 const SEGMENTS = 6
 const NOISE_SIZE = 64
 const PALETTE = ['#657b2d', '#778b35', '#526b28', '#879342', '#6b8238']
@@ -47,51 +49,37 @@ function leafGeometry() {
     const height = position.getY(i)
     // Broad ribbon with a rounded taper, instead of a triangular lawn-grass blade.
     position.setX(i, position.getX(i) * (1 - height ** 3 * 0.97))
-    const shade = 0.48 + Math.sin(height * Math.PI * 0.65) * 0.7
+    // Dark where the shoots crowd each other's light, brightest toward the tip.
+    const shade = 0.34 + Math.sin(height * Math.PI * 0.65) * 0.8
     colors.set([shade, shade, shade], i * 3)
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   return geometry
 }
 
-function grassMaterial(config, texture, time) {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, side: THREE.DoubleSide, roughness: 0.95,
-    metalness: 0, envMapIntensity: 0.3, emissive: '#34451b', emissiveIntensity: 0.16,
+// `aLeaf` (per leaf): its root in the world (xyz) and its height (w). By the time positionNode runs,
+// positionLocal already has the leaf's instance matrix in it, so the current is added to it as is.
+function grassMaterial(config, noise, time) {
+  const material = new MeshStandardNodeMaterial({
+    vertexColors: true, side: THREE.DoubleSide, roughness: 0.8, metalness: 0, envMapIntensity: 0.3,
   })
   const current = new THREE.Vector2(...config.current).normalize()
-  material.onBeforeCompile = shader => {
-    shader.uniforms.uGrassNoise = { value: texture }
-    shader.uniforms.uGrassTime = time
-    shader.uniforms.uGrassCurrent = { value: current }
-    shader.uniforms.uGrassBend = { value: config.bend }
-    shader.uniforms.uGrassSpeed = { value: config.speed }
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D uGrassNoise;
-        uniform float uGrassTime;
-        uniform vec2 uGrassCurrent;
-        uniform float uGrassBend;
-        uniform float uGrassSpeed;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-          vec3 grassRoot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-          float grassHeight = length(instanceMatrix[1].xyz);
-          float grassFlex = position.y * position.y;
-          vec2 grassUv = grassRoot.xz / 22.0 - uGrassCurrent * uGrassTime * uGrassSpeed;
-          vec2 grassNoise = texture2D(uGrassNoise, grassUv).rg * 2.0 - 1.0;
-          float grassRipple = sin(uGrassTime * 1.65 + dot(grassRoot.xz, vec2(0.47, 0.31)) - position.y * 3.0);
-          vec2 grassFlow = uGrassCurrent * (0.28 + grassNoise.r)
-            + vec2(-uGrassCurrent.y, uGrassCurrent.x) * grassNoise.g * 0.35;
-          grassFlow += uGrassCurrent * grassRipple * position.y * 0.12;
-          vec3 grassOffset = vec3(grassFlow.x, 0.0, grassFlow.y) * grassHeight * uGrassBend * grassFlex;
-          // Return the world-current offset to this leaf's rotated/scaled local basis.
-          transformed.x += dot(grassOffset, instanceMatrix[0].xyz) / dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz);
-          transformed.z += dot(grassOffset, instanceMatrix[2].xyz) / dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz);
-          transformed.y -= length(grassFlow) * uGrassBend * grassFlex * position.y * 0.12;
-        #endif`)
-  }
-  material.customProgramCacheKey = () => 'seagrass-noise-v1'
+  const along = vec2(current.x, current.y)
+  const across = vec2(-current.y, current.x)
+  const leaf = attribute('aLeaf', 'vec4')
+  const height = positionGeometry.y
+  const flex = height.mul(height)
+  const gust = texture(noise, leaf.xz.div(22).sub(along.mul(time).mul(config.speed))).level(0).rg.mul(2).sub(1).toVar()
+  const ripple = time.mul(1.65).add(leaf.xz.dot(vec2(0.47, 0.31))).sub(height.mul(3)).sin()
+  const flow = along.mul(gust.r.add(0.28).add(ripple.mul(height).mul(0.12))).add(across.mul(gust.g.mul(0.35))).toVar()
+  const bend = flow.mul(leaf.w).mul(flex).mul(config.bend)
+  const dip = flow.length().mul(leaf.w).mul(flex).mul(height).mul(config.bend * 0.12)
+  material.positionNode = positionLocal.add(vec3(bend.x, dip.negate(), bend.y))
+  // A meadow is lit as a whole, not blade by blade: leaves shade mostly like the bed they stand on,
+  // the same on both faces, with enough of their own turn left to tell them apart.
+  material.normalNode = transformNormalToView(mix(normalLocal, vec3(0, 1, 0), 0.68)).toVarying().normalize()
+  // Light through the thin leaf, none down among the roots.
+  material.emissiveNode = color('#34451b').mul(height.mul(0.2))
   return material
 }
 
@@ -150,7 +138,14 @@ export function createSeagrass(landscape, rocks, time) {
   }
   const meshes = []
   for (const [key, leaves] of chunks) {
-    const mesh = new THREE.InstancedMesh(geometry, material, leaves.length)
+    // The leaf's own shape is shared by every chunk; only the roots differ.
+    const chunk = new THREE.BufferGeometry()
+    for (const name in geometry.attributes) chunk.setAttribute(name, geometry.attributes[name])
+    chunk.setIndex(geometry.index)
+    const roots = new Float32Array(leaves.length * 4)
+    leaves.forEach((leaf, i) => roots.set([leaf.x, leaf.y, leaf.z, leaf.height], i * 4))
+    chunk.setAttribute('aLeaf', new THREE.InstancedBufferAttribute(roots, 4))
+    const mesh = new THREE.InstancedMesh(chunk, material, leaves.length)
     mesh.name = `seagrass:${key}`
     for (let i = 0; i < leaves.length; i++) {
       const leaf = leaves[i]
@@ -173,7 +168,10 @@ export function createSeagrass(landscape, rocks, time) {
   return {
     meshes,
     dispose() {
-      for (const mesh of meshes) mesh.dispose()
+      for (const mesh of meshes) {
+        mesh.geometry.dispose()
+        mesh.dispose()
+      }
       geometry.dispose()
       material.dispose()
       texture.dispose()

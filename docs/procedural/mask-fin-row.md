@@ -228,13 +228,15 @@ across 2–3 rows), which is why roots come from the body surface rather than fr
 
 ## Material notes
 
-Standard opaque path. `applyModelMaterialSettings()` forces
-`transparent = false, opacity = 1, depthWrite = true`, which is correct here.
+Standard opaque path. `buildMaterial()` in `src/components/fishMaterials.js` makes every
+fish material opaque with `opacity = 1`, which is correct here. A model opts out with
+`model.alphaBlend` or `model.alphaTest`.
 
 One interaction to know about: the Mola's deep-exit recovery fades the animal out and
-back in by writing `material.transparent` and `material.opacity` per frame
-(`Fish.jsx:3031`). Any future type needing a non-opaque base will have to make that
-path multiply a configured base opacity rather than reset it to `1`.
+back in. `setFishOpacity()` writes the fade to the mesh (`userData.fishLook.opacity`) and,
+below full opacity, swaps in a see-through copy of the material that every fading fish of
+the species shares. The copy multiplies the material's own opacity, so a future type with
+a non-opaque base sets that in `buildMaterial()`.
 
 ## Authored behaviour is not part of this type
 

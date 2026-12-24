@@ -145,13 +145,15 @@ impulse-and-decay primitive in [README.md](README.md).
 
 ## Required runtime change: shared bounds
 
-Bounds are currently computed **per mesh** from each `geometry.boundingBox`. Two
-objects would derive different parameters and shear apart at the attachment.
+Bounds are computed **per mesh** from each `geometry.boundingBox`. Two objects would
+derive different parameters and shear apart at the attachment.
 
-Before this type can ship, the uniform build in `applyFishLightMask()` needs to take
-min/max once from a configured bounds-source mesh (the bell) and pass the same values
-to every deformed mesh of that model. Small and contained, and a correctness
-improvement for any future multi-object asset.
+The one exception is a mesh named in `followBodyMeshNames`: `proceduralBoundsGeometry()`
+in `src/components/fishMotionRig.js` gives it the body's geometry, whose bounds
+`createFishMotion()` (`src/utils/fishMotionNodes.js`) then reads. Before this type can
+ship, the strands need the bell's bounds the same way, from a configured bounds-source
+mesh. Small and contained, and a correctness improvement for any future multi-object
+asset.
 
 ## Material and translucency
 
@@ -179,7 +181,7 @@ here, not from the alpha value.
 
 **`MeshPhysicalMaterial.transmission` — no.** Real refraction, but Three renders the
 scene to a transmission target per frame: effectively a second scene pass, on top of
-a full tank, at capped dpr. It also fights the `onBeforeCompile` injection. Defensible
+a full tank, at capped dpr. Defensible
 only in the Atlas viewport, where there is one hero model and nothing else to render.
 
 **Strands: alpha-test, not blend.** `alphaTest ≈ 0.35`, `transparent: false`,
@@ -195,9 +197,10 @@ redraw the screen twenty times in the transparent pass. Cap count per tank, keep
 bell shader free of extra texture fetches, never blend the strands.
 
 This type therefore also needs an **opt-in material override** honoured by
-`applyModelMaterialSettings()` (per-mesh opacity, `depthWrite`, `side`, `renderOrder`,
-`alphaTest`, `alphaToCoverage`), and the fade-recovery path at `Fish.jsx:3031` must
-multiply a configured base opacity rather than reset it to `1`.
+`buildMaterial()` in `src/components/fishMaterials.js` (per-mesh opacity, `depthWrite`,
+`side`, `renderOrder`, `alphaToCoverage`). `model.alphaBlend` and `model.alphaTest`
+already exist, for a whole model. `buildMaterial()` sets every material's own opacity to
+`1`, so a base opacity belongs there; the fade then multiplies it (`setFishOpacity()`).
 
 ## Config keys (proposed)
 

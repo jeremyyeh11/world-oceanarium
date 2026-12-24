@@ -86,7 +86,7 @@ made each entry:
 - The bend (`rideBendProfile`) starts 30% back from the nose, behind the disc and the
   pectoral fins, and grows as the square of the distance from there. At most, the tail
   bends 15% of the rider's length toward the host. The `caudal-vertex` shader bends the
-  mesh by it (`uProceduralHug`) along the rider's own up axis: it eases in over the
+  mesh by it (`hug`) along the rider's own up axis: it eases in over the
   latch, holds while attached, and eases out as the rider lets go. On the mako, a
   full-size sharksucker's tail reaches the skin on 14 of the 18 spots. On the other four
   the belly curves away more sharply than 15% allows.

@@ -30,7 +30,7 @@ that type's doc.
 | [pleopod-beat](pleopod-beat.md) | Metachronal swimmeret wave | Prawns, shrimp, krill | Proposed |
 | [coral-sway](coral-sway.md) | A landscape coral rocking in the surge, holdfast still, rim swinging most | Giant Sea Fan (landscape, not a creature) | Implemented (`src/utils/coralSway.js`) |
 
-`Implemented` means the shader type exists in `src/components/Fish.jsx` and ships.
+`Implemented` means the shader type exists in `src/utils/fishMotionNodes.js` and ships.
 `Proposed` means the doc is a starting convention only — no runtime code exists yet,
 and the first real asset should be expected to change it.
 
@@ -85,7 +85,7 @@ floor. If the animal lands far below it, say so and resolve it before designing
 anything: pick a larger species in the same group, accept it as a near-camera-only
 detail animal, or conclude it does not earn a tank slot.
 
-The precedent is already in the code. `EncyclopediaPage.jsx:263` explains why the
+The precedent is already in the code. `AtlasScaleBar` in `EncyclopediaPage.jsx` explains why the
 in-scene diver was replaced with proportional bars: *"a 27cm fish next to a diver
 reads as a sliver, which is the honest answer."* An animal an order of magnitude
 below the sardinella is a sliver of a sliver, and no amount of shader work fixes it.
@@ -133,8 +133,8 @@ The simulation writes these every frame; every type reads from the same set:
 - `speedEase01` — actual forward travel vs intended cruise rate
 - `phase` — deterministic per-creature offset, so a school never syncs
 
-Written at `src/components/Fish.jsx:3535`, consumed in the `useFrame` at
-`src/components/Fish.jsx:2006`.
+Written at the end of the swim step in `src/components/Fish.jsx` (`curveDeformInputRef`)
+and consumed in the `useFrame` of its `FishModel`.
 
 ### The integrated clock rule
 
@@ -149,7 +149,7 @@ re-projects the whole history onto the new rate, so every speed or burst change
 snaps the pose. This is the single easiest way to break a procedural animal, and it
 looks like a physics bug rather than a timebase bug.
 
-Documented exception: `EncyclopediaPage.jsx:447` does use `elapsed * waveSpeed`. It
+Documented exception: the Atlas (`EncyclopediaPage.jsx`) does use `elapsed * waveSpeed`. It
 is safe there only because the Atlas pins `speed01` at a constant and never changes
 frequency. Do not copy the pattern into the tank path.
 
@@ -182,24 +182,22 @@ movement code, so it is species-gated and frame-time measured wherever it is use
 
 ## Where the code lives
 
-All in `src/components/Fish.jsx` unless noted:
-
-- `applyFishLightMask()` `:1167` — builds per-type uniforms and injects GLSL into a
-  cloned `MeshStandardMaterial` via `onBeforeCompile`. Add new types here.
-- `applyModelMaterialSettings()` `:1467` — clones and normalises materials. Currently
-  forces `transparent = false`, `opacity = 1`, `depthWrite = true` on everything;
-  a translucent type needs an opt-in here.
-- `shouldProcedurallyDeformMesh()` `:1807` — decides which meshes get the GPU path.
-  New types must be added to its type list.
-- `collectProceduralFinMeshes()` `:1816` — finds independent meshes animated as whole
-  objects on the CPU instead.
-- `useFrame` `:2006` — integrates the wave clock and writes uniforms.
-- `prepareProceduralVertexMaterials()` `:1506` / `updateProceduralVertexMaterials()`
-  `:1523` — the Atlas reuses the identical path through these.
-- `material.userData.proceduralFishUniforms` — where the live uniforms hang.
-- `material.customProgramCacheKey` `:1461` — keyed by procedural type so programs are
-  shared across individuals. Extend it with any new type or every fish compiles its
-  own shader.
+- `src/utils/fishMotionNodes.js` — the motions as TSL nodes, one builder per type
+  (`BUILDERS`). Add new types here. They run on WebGPU and WebGL 2 alike, and shadows
+  swim too, because the shadow pass uses the same position node.
+- `src/components/fishMotionRig.js` — what a motion reads from the model once: axes,
+  bounds, fin pivots, wing span. `shouldProcedurallyDeformMesh()` decides which meshes
+  get the GPU path; new types must be added to its type list.
+- `src/components/fishMaterials.js` — one material per species and model part, shared by
+  every fish. Its fish are opaque unless fading; a translucent type needs an opt-in here.
+- `mesh.userData.fishMotion` — one fish's live values (`phase`, `speed`, `turn`, `burst`,
+  and `hug` or `glide`). Anything that differs between two fish goes here, never on the
+  material. A value that is new must also reach the instanced schools (`fishBatches.js`).
+- `src/components/Fish.jsx` — `useFrame` integrates the wave clock and writes those
+  values; `collectProceduralFinMeshes()` finds independent meshes animated as whole
+  objects on the CPU instead. `prepareProceduralVertexMaterials()` and
+  `updateProceduralVertexMaterials()` give the Atlas the identical path.
+- `tests/fishMotionNodes.test.mjs` — checks the motions in plain Node.
 
 ## The enforced half of the contract
 
@@ -260,9 +258,8 @@ export mistakes at the cheapest possible moment.
    pushes the animal through water, and say which layers are silhouette or surface
    detail riding along. A doc that describes several moving parts without saying
    which one is the engine produces an animal that moves without swimming.
-5. Add the uniform block and GLSL injection in `applyFishLightMask()`, the type
-   string to `shouldProcedurallyDeformMesh()`, the clock integration in `useFrame`,
-   and the cache-key entry.
+5. Add the motion's nodes to `BUILDERS` in `src/utils/fishMotionNodes.js`, the type
+   string to `shouldProcedurallyDeformMesh()` and the clock integration in `useFrame`.
 6. Confirm the Atlas path renders it — it must use the same deformation as the tank.
 7. Update this hub's type index and promote the doc's status to `Implemented`.
 
@@ -276,7 +273,7 @@ export mistakes at the cheapest possible moment.
   `geometry.boundingBox`. Any type whose deformation must be continuous across two
   separate objects needs shared bounds first — see [bell-pulse](bell-pulse.md).
 - **Tempo coherence.** `tempo: 'drift'` species cannot share a tank with `cruise` or
-  `sprint` species; a dev-only guard warns at `src/utils/speciesLookup.js:52`.
+  `sprint` species; a dev-only guard in `src/utils/speciesLookup.js` warns.
 
 ## Individual surface variation
 
@@ -288,8 +285,7 @@ multiply strength (ray 0.65 in dev_4); `noiseScale` is in inverse source units (
 
 The shader carries undeformed `position` to the fragment, so the three-octave noise follows
 the skin through motion. It modifies textured linear albedo before lighting. Values are
-chosen once from `id:surface-variation`, shared across a fish's material parts and reapplied
-on material creation; they never consume animation/movement RNG draws. Enabled/disabled
-variants have different program keys; individual values stay uniforms. The Atlas keeps
-the authored specimen without individual variation. Physical-phone fragment cost still
-needs review; no new textures, per-frame allocations or per-frame uniform writes.
+chosen once from `id:surface-variation` and kept on the fish's meshes (`userData.fishLook`),
+so the species still shares one material per part; they never consume animation/movement
+RNG draws. The Atlas keeps the authored specimen without individual variation.
+Physical-phone fragment cost still needs review; no new textures or per-frame allocations.

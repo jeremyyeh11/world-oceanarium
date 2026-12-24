@@ -13,6 +13,12 @@ Status labels:
 
 ## Current work
 
+### Photo mode
+
+Status: `Backlog` — Jeremy (2026-12-23): "we might want to do some special filter effects next time for photo mode".
+
+- [ ] Offer the archived [cel look](docs/cel-look.md) as a filter, with its strength dial.
+
 ### Yellowfin Tuna follow-ups
 
 Status: `Next` — after clean `v0.40.0`, accepted from `v0.40.0-dev_6` on 2026-10-27.
@@ -144,8 +150,8 @@ Subtasks:
 - [ ] Prototype the `limb-step` gait before committing to an architecture; foot-planting may not fit the GPU vertex path at all. `Backlog`
 
 Known runtime work the docs assume but that does not exist yet:
-- [ ] Shared bounds across meshes — uniforms currently derive min/max from each mesh's own `geometry.boundingBox`, so no type can deform continuously across two objects. Blocks `bell-pulse`. `Backlog`
-- [ ] Opt-in material overrides — `applyModelMaterialSettings` hard-forces `transparent = false`, `opacity = 1`, `depthWrite = true`, and the Mola fade-recovery path at `Fish.jsx:3031` resets opacity to `1`. Blocks any translucent species. `Backlog`
+- [ ] Shared bounds across meshes — uniforms derive min/max from each mesh's own `geometry.boundingBox`, except a mesh in `followBodyMeshNames`, which takes the body's (`proceduralBoundsGeometry` in `fishMotionRig.js`). No type can name another bounds source yet. Blocks `bell-pulse`. `Backlog`
+- [ ] Opt-in material overrides — `buildMaterial` in `fishMaterials.js` makes every fish opaque with `opacity = 1`; only `model.alphaBlend` and `model.alphaTest` opt out, for a whole model. A base opacity, `side`, `renderOrder` and `alphaToCoverage` per mesh are missing. The fade (`setFishOpacity`) already multiplies the material's own opacity. Blocks any translucent species. `Backlog`
 - [ ] Impulse-and-decay locomotion coupling for pulse-propelled animals. Blocks `bell-pulse` and `pleopod-beat`. `Backlog`
 
 Test evidence:
@@ -156,6 +162,19 @@ Review gates:
 - [ ] Jeremy confirms the type split and the per-doc template before the first new-type implementation starts.
 
 ## Shipped, with open follow-ups
+
+### Lighting redesign
+
+Status: shipped in clean `v0.53.0` (2026-12-24), accepted from `v0.53.0-dev_5`,
+[PR #207](https://github.com/jeremyyeh11/world-oceanarium/pull/207) · [Contract](docs/lighting.md).
+Replaces `v0.52.0-dev_1`, the same redesign on the old renderer, which was never released.
+
+- [x] Sun shadows, ambient occlusion, water surface and per-reserve looks in all three reserves.
+- [x] Move every 3D view to `WebGPURenderer` with TSL shaders and a WebGL 2 fallback, and remove the classic look.
+- [x] Try a cel look on whole reserves. Jeremy kept it for the water surface only; the rest is archived ([how to bring it back](docs/cel-look.md)).
+- [x] Jeremy accepted #207 for clean promotion and merge on 2026-12-24.
+- [ ] Look and frame rate of each reserve on a physical phone. `Backlog`
+- [ ] Frame rate on a laptop with integrated graphics. `Backlog`
 
 ### The Reefs' baked corals
 
@@ -175,9 +194,9 @@ Status: shipped in clean `v0.50.2` (2026-12-22), accepted from `v0.50.2-dev_1`,
 - [x] Jeremy accepted #205 for clean promotion and merge on 2026-12-22.
 - [ ] Physical-phone check of the fish textures and the first load. `Backlog`
 - [x] Bake The Reefs' coral placement at build time (shipped in `v0.50.3`, above).
-- [ ] Shader link freeze entering The Reefs (about 3 s on a desktop, 27 programs): link in the background
-  and share programs between species. Turning `checkShaderErrors` off only moves the wait. `Backlog`
-- [ ] Split the bundle so the landing screen does not wait for the 3D code (488 KB to about 120 KB). `Backlog`
+- [x] Shader link freeze entering The Reefs: shaders are now built in the background and shared by a species (`v0.53.0`).
+- [ ] Measure that on a phone. `Backlog`
+- [x] Split the bundle so the landing screen does not wait for the 3D code: 143 KB gzipped (`v0.53.0`).
 - [ ] The Reefs needs about 390 MB of decoded textures, the others about 80 MB: measure on a phone first. `Backlog`
 
 ### The Shallows seagrass
@@ -730,10 +749,9 @@ Status: shipped in clean `v0.24.0` (2026-10-16, from `v0.24.0-dev_4`, branch `fe
 - [x] Jeremy desktop look at `dev_1` (2026-10-15): "looks great", wants a little more contrast → `dev_2`.
 - [ ] Jeremy review of `dev_2` on phone: contrast, silhouette and edge glow, and whether species still read in the default view.
 - [x] Large fish shade the fish under them, shader-only (`dev_3`): sunfish and mako, four shared caster slots.
-- [ ] Jeremy review of `dev_3`: is the shadow under the sunfish strong enough at viewing distance? Strength `0.7` (`uFishShadowStrength`) and the 1 × 0.6 body-length footprint are a first pass.
-- [ ] See a sardine school pass under the mako's or the whale shark's shadow (the sardine shader takes it, not yet seen live). The whale shark casts from `dev_4` on.
+- [x] The painted light pools and the four caster slots are gone in `v0.53.0`: real sun shadows and caustics replace them, so their strength is reviewed with the Lighting redesign above.
+- [ ] See a sardine school pass under the mako's or the whale shark's shadow.
 - [ ] Check mobile frame rate with a full tank (an extra noise lookup and a few ALU ops per fish fragment).
-- [ ] Optional follow-up: line the light pools up with the god-ray shafts.
 
 ### Whale Shark
 
@@ -909,12 +927,10 @@ Still open, unblocked:
 - [ ] The mahi texture (`baccb3fdc1`, 1920x1080, 3.48 MB) is byte-identical across `mahi-mahi_female_static_parts.glb` and `mahi-mahi_male_static_parts.glb`. `useGLTF` caches per URL, so it is two separate GPU uploads of one image (~10.5 MB of duplicate VRAM). The sardine equivalent is already resolved — one file, one copy.
 - [ ] Self-host the webfont (dupe of the CRT item above): `index.html` render-blocks on a `fonts.googleapis.com` stylesheet for Pixelify Sans + Jersey 15 + IBM Plex Mono (added `v0.17.2-dev_1`), costing a third-party DNS + TLS + fetch before first paint.
 - [ ] `public/models` ships 14.99 MB with **no** Draco, meshopt or KTX2 compression on any `.glb`.
-- [ ] Single ~1.49 MB JS chunk (438 kB gzip), no code splitting; `EncyclopediaPage` and its own `<Canvas>` are statically imported in `App.jsx:4`. Measure before acting — `three` is shared with the tank, so splitting may move less than it looks.
+- [x] Single ~1.49 MB JS chunk: `TankView` and `EncyclopediaPage` are lazy since `v0.53.0`.
 - [ ] One-off hitch on first load was reported but not diagnosed. Distinguish before fixing: a hitch at the *same* moment each reload (first mahi entering view) is 1920x1080 PNG decode plus first-render GPU upload; random timing is network.
 
 Explicitly rejected — do not re-propose:
-- Reducing the water surface below 256x256 subdivisions. `WaterSurface.jsx` documents that 256 is what supports the 3.7 WU reflection spectrum across the 320 WU plane; coarser subdivision aliases the waves. Its `DoubleSide` material is also load-bearing — the camera is clamped below the surface (`MAX_FOLLOW_CAMERA_Y`), so it only ever sees the back face.
-- Converting the three remaining tank blend layers to normal blending. Unlike `.crt-screen` these carry real colour, so the swap is visible: `.tank-depth-absorption` shifts 16.2/255, `.tank-top-exposure` 18.4/255, `.screenshot-grain` 17.9/255. Would need an accepted visual change or a move into the WebGL pass.
 - `backdrop-filter` cleanup over the live canvas. `crt-retrofit.css` already zeroes `.tank-switcher`, `.tank-back-button`, `.fish-search-input`, `.screenshot-help-card`, `.debug-panel` and `.focus-hint`; what survives the cascade is small buttons and the encyclopedia panels, which is not worth the churn.
 
 ## Feature backlog

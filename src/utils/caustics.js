@@ -1,117 +1,150 @@
 import * as THREE from 'three'
+import { cameraPosition, mix, positionWorld, renderGroup, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { SUN_DIRECTION } from './sun.js'
 
-// Sunlight caustics on the landscape: the bright, shifting net of light that a rippled surface
-// throws onto shallow rock and sand. Projected in world space (each point looks up the pattern
-// by where it is, slanted along the sun), so the light lies on the rock and stays put as the
-// camera moves; it is not a screen-space overlay.
+// Sunlight caustics: the bright, shifting net of light that a rippled surface throws into shallow
+// water. The net belongs to the sun, not to the things it falls on: SceneLighting multiplies the
+// sun's colour by sunCaustics() (its light's `colorNode`), so every lit surface takes it with its
+// own angle to the sun and inside the sun's real shadows, and no material mentions it. Projected in
+// world space along the sun's rays, so it lies on the rock and stays put as the camera moves.
 //
-// Cheap by design: one tileable caustic texture (a Voronoi edge net, built once on the CPU) is
-// sampled twice per fragment at two scales drifting in different directions, and the minimum of
-// the two is the light. That breaks the net into the familiar wandering threads at the cost of
-// two texture reads. Only upward-facing surfaces take it, it weakens with depth, and it fades out
-// with distance before the pattern can shimmer.
+// The pattern is a real one: a tile of rippled surface is traced on the CPU once, its rays bent and
+// gathered where they land, which gives the thin branching threads with their bright knots. Red and
+// blue bend a little less and a little more than green, so the threads have the faint coloured edges
+// real ones do, at no cost when drawing. The texture's alpha holds the same net out of focus.
 //
-// A landscape opts in with `caustics` (landscapes.js); applyCaustics patches a material's shader
-// in its onBeforeCompile and the shared clock is advanced by Environment.jsx.
+// Two reads per fragment: the net, and the same net smaller and drifting the other way, which
+// brightens and dims the large one and pushes it about, so the threads writhe instead of sliding.
+// Both average 1, so a tank keeps its brightness whatever the net does. It weakens and goes soft
+// with depth and with distance, before it can shimmer.
 
 const TEXTURE_SIZE = 256
-const CELLS = 8
+// Rays per side; two per texel are enough once each is shared between its four nearest texels.
+const RAYS = 512
+const RIPPLES = 26
+// How far the light has travelled since the surface, as a share of the tile: more is a tighter net
+// (red, green, blue, and the soft copy, which has not come to a focus yet).
+const FOCUS = [0.0365, 0.0385, 0.0405, 0.016]
+// Where the light piles up in a knot, no brighter than this many times the average.
+const BRIGHTEST = 6
+// A landscape's `strength` of 1 takes this share of the sun off its darkest cells and piles it up in
+// the threads.
+const CONTRAST = 0.55
+
+// The clock, written once a frame (Environment.jsx). In the per-render group, so it also reaches
+// the still rock and corals, whose own uniforms the renderer does not send again every frame.
+export const CAUSTIC_TIME = uniform(0).setGroup(renderGroup)
 
 let causticTexture = null
-// Shared by reference with every patched material, so one write moves them all.
-export const CAUSTIC_TIME = { value: 0 }
 
 function causticMap() {
   if (causticTexture) return causticTexture
-  // Seeded points, one per cell, on a torus so the texture tiles.
   let seed = 1234567
   const rand = () => {
     seed = (seed * 16807) % 2147483647
     return seed / 2147483647
   }
-  const points = Array.from({ length: CELLS * CELLS }, () => [rand(), rand()])
-  const data = new Uint8Array(TEXTURE_SIZE * TEXTURE_SIZE)
-  for (let py = 0; py < TEXTURE_SIZE; py++) {
-    for (let px = 0; px < TEXTURE_SIZE; px++) {
-      const u = (px + 0.5) / TEXTURE_SIZE * CELLS
-      const v = (py + 0.5) / TEXTURE_SIZE * CELLS
-      const cx = Math.floor(u)
-      const cy = Math.floor(v)
-      let f1 = Infinity
-      let f2 = Infinity
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const gx = cx + dx
-          const gy = cy + dy
-          const point = points[((gy + CELLS) % CELLS) * CELLS + ((gx + CELLS) % CELLS)]
-          const d = Math.hypot(gx + point[0] - u, gy + point[1] - v)
-          if (d < f1) {
-            f2 = f1
-            f1 = d
-          } else if (d < f2) {
-            f2 = d
-          }
-        }
+  // The surface's slope at each ray: ripples with whole numbers of waves across, so the tile repeats.
+  const slopeX = new Float32Array(RAYS * RAYS)
+  const slopeY = new Float32Array(RAYS * RAYS)
+  const cos = new Float32Array(RAYS)
+  const sin = new Float32Array(RAYS)
+  for (let ripple = 0; ripple < RIPPLES; ripple++) {
+    const length = 3 + 7 * rand() ** 1.2
+    const angle = rand() * Math.PI * 2
+    const phase = rand() * Math.PI * 2
+    const wavesX = Math.round(length * Math.cos(angle))
+    const wavesY = Math.round(length * Math.sin(angle))
+    const height = 1 / (wavesX * wavesX + wavesY * wavesY)
+    for (let i = 0; i < RAYS; i++) {
+      cos[i] = Math.cos((Math.PI * 2 * wavesX * i) / RAYS)
+      sin[i] = Math.sin((Math.PI * 2 * wavesX * i) / RAYS)
+    }
+    for (let j = 0; j < RAYS; j++) {
+      const across = (Math.PI * 2 * wavesY * j) / RAYS + phase
+      const c = Math.cos(across) * height
+      const s = Math.sin(across) * height
+      for (let i = 0, ray = j * RAYS; i < RAYS; i++, ray++) {
+        const slope = cos[i] * c - sin[i] * s
+        slopeX[ray] += slope * wavesX
+        slopeY[ray] += slope * wavesY
       }
-      // Bright along the cell borders, falling off softly into the cells.
-      const edge = Math.max(0, 1 - (f2 - f1) / 0.32)
-      data[py * TEXTURE_SIZE + px] = Math.round(255 * edge ** 1.6)
     }
   }
-  causticTexture = new THREE.DataTexture(data, TEXTURE_SIZE, TEXTURE_SIZE, THREE.RedFormat, THREE.UnsignedByteType)
+  // Each ray lands a little way down its slope and leaves its share of light there.
+  const light = new Float32Array(TEXTURE_SIZE * TEXTURE_SIZE * 4)
+  const wrap = TEXTURE_SIZE - 1
+  const step = TEXTURE_SIZE / RAYS
+  const share = step * step
+  FOCUS.forEach((focus, channel) => {
+    const reach = focus * TEXTURE_SIZE
+    for (let j = 0, ray = 0; j < RAYS; j++) {
+      for (let i = 0; i < RAYS; i++, ray++) {
+        const x = i * step + slopeX[ray] * reach + TEXTURE_SIZE * 4
+        const y = j * step + slopeY[ray] * reach + TEXTURE_SIZE * 4
+        const column = Math.floor(x)
+        const row = Math.floor(y)
+        const fx = x - column
+        const fy = y - row
+        const top = (row & wrap) * TEXTURE_SIZE
+        const bottom = ((row + 1) & wrap) * TEXTURE_SIZE
+        const left = column & wrap
+        const right = (column + 1) & wrap
+        light[(top + left) * 4 + channel] += share * (1 - fx) * (1 - fy)
+        light[(top + right) * 4 + channel] += share * fx * (1 - fy)
+        light[(bottom + left) * 4 + channel] += share * (1 - fx) * fy
+        light[(bottom + right) * 4 + channel] += share * fx * fy
+      }
+    }
+  })
+  // Half floats: 8 bits band across the smooth dark cells on pale sand.
+  const data = new Uint16Array(light.length)
+  for (let i = 0; i < light.length; i++) data[i] = THREE.DataUtils.toHalfFloat(Math.min(light[i], BRIGHTEST))
+  causticTexture = new THREE.DataTexture(data, TEXTURE_SIZE, TEXTURE_SIZE, THREE.RGBAFormat, THREE.HalfFloatType)
+  causticTexture.name = 'caustics'
   causticTexture.wrapS = THREE.RepeatWrapping
   causticTexture.wrapT = THREE.RepeatWrapping
   causticTexture.magFilter = THREE.LinearFilter
   causticTexture.minFilter = THREE.LinearMipmapLinearFilter
   causticTexture.generateMipmaps = true
+  causticTexture.anisotropy = 4
   causticTexture.needsUpdate = true
   return causticTexture
 }
 
-const f = value => Number(value).toFixed(4)
-
 /**
- * Patch a shader (inside onBeforeCompile) with caustics. settings (landscapes.js `caustics`):
- *   strength   how bright at full (0.3 is subtle)
- *   scale      WU across one tile of the pattern
+ * What the ripples do to the sun at a point under water: a colour factor, 1 on average, for the sun
+ * light's `colorNode` (sun colour x this). null settings give plain sun. settings (landscapes.js
+ * `caustics`):
+ *   strength   the net's contrast (0.3 is subtle, 1 is strong)
+ *   scale      WU across one tile of the pattern (about six cells)
  *   speed      drift, tiles per second
- *   color      linear-ish RGB triple of the light
- *   slant      [x, z] WU of sideways shift per WU of height, along the sun
- *   depth      [yLow, yHigh, share]: at yLow and below only `share` of the light is left
- *   fade       [start, end] camera distance (WU) over which it fades out
- *   twoSided   take |normal.y| (a double-sided plane, like the sand, whose normals face down)
+ *   depth      [yLow, yHigh, share]: at yLow and below only `share` of the contrast is left, blurred
+ *   fade       [start, end] camera distance (WU) over which it blurs and fades out
+ *   soft       how far out of focus the net is at its sharpest, 0 to 1: a wide sun never gives a crisp one
+ * position: the lit point in world space, for a caller that is not shading a surface.
  */
-export function applyCaustics(shader, settings) {
-  if (!settings) return
-  shader.uniforms.uCausticMap = { value: causticMap() }
-  shader.uniforms.uCausticTime = CAUSTIC_TIME
-  const up = settings.twoSided ? 'abs(normalize(mat3(modelMatrix) * objectNormal).y)' : 'normalize(mat3(modelMatrix) * objectNormal).y'
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;')
-    .replace('#include <begin_vertex>', `#include <begin_vertex>\nvCausticWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvCausticUp = ${up};`)
-  const [r, g, b] = settings.color
-  const [slantX, slantZ] = settings.slant
+export function sunCaustics(settings, position = positionWorld) {
+  if (!settings) return vec3(1)
   const [depthLow, depthHigh, depthShare] = settings.depth
   const [fadeStart, fadeEnd] = settings.fade
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform sampler2D uCausticMap;\nuniform float uCausticTime;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;')
-    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      {
-        float causticFacing = smoothstep(0.3, 0.9, vCausticUp);
-        float causticDistance = length(vCausticWorld - cameraPosition);
-        float causticFade = 1.0 - smoothstep(${f(fadeStart)}, ${f(fadeEnd)}, causticDistance);
-        if (causticFacing * causticFade > 0.0) {
-          vec2 causticUv = (vCausticWorld.xz + vCausticWorld.y * vec2(${f(slantX)}, ${f(slantZ)})) / ${f(settings.scale)};
-          float drift = uCausticTime * ${f(settings.speed)};
-          float causticA = texture2D(uCausticMap, causticUv + drift * vec2(0.71, 0.43)).r;
-          float causticB = texture2D(uCausticMap, causticUv * 1.37 + vec2(0.31, 0.57) - drift * vec2(0.52, 0.81)).r;
-          float caustic = min(causticA, causticB);
-          float causticDepth = mix(${f(depthShare)}, 1.0, smoothstep(${f(depthLow)}, ${f(depthHigh)}, vCausticWorld.y));
-          totalEmissiveRadiance += vec3(${f(r)}, ${f(g)}, ${f(b)}) * diffuseColor.rgb * caustic * causticFacing * causticFade * causticDepth * ${f(settings.strength)};
-        }
-      }`)
-}
+  const map = causticMap()
 
-export function causticsCacheKey(settings) {
-  return settings ? `caustics:${JSON.stringify(settings)}` : ''
+  // Where this point's sunray came through the surface, in tiles.
+  const slant = vec2(-SUN_DIRECTION.x / SUN_DIRECTION.y, -SUN_DIRECTION.z / SUN_DIRECTION.y)
+  const tile = position.xz.add(slant.mul(position.y)).div(settings.scale).toVar()
+  const drift = CAUSTIC_TIME.mul(settings.speed).toVar()
+
+  const shallow = smoothstep(depthLow, depthHigh, position.y).toVar()
+  const distance = position.distance(cameraPosition).toVar()
+  const near = smoothstep(fadeStart, fadeEnd, distance).oneMinus()
+  const contrast = near.mul(mix(depthShare, 1, shallow)).mul(settings.strength * CONTRAST)
+  // Deep or far off, the light is further out of focus.
+  const blur = smoothstep(fadeStart * 0.4, fadeEnd * 0.8, distance).max(shallow.oneMinus().mul(0.55)).max(settings.soft ?? 0)
+
+  const small = texture(map, tile.mul(2.3).add(vec2(0.31, 0.57)).sub(drift.mul(vec2(1.2, 1.9)))).toVar()
+  const push = small.a.sub(1).mul(vec2(0.022, -0.017))
+  const large = texture(map, tile.add(drift.mul(vec2(0.71, 0.43))).add(push)).toVar()
+  const net = mix(large.rgb, large.aaa, blur).mul(mix(small.rgb, small.aaa, blur).mul(0.45).add(0.55))
+  return net.sub(1).mul(contrast).add(1).max(0)
 }

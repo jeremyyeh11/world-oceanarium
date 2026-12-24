@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useThree } from '@react-three/fiber'
 import { assetDefinition, ENVIRONMENT_MANIFESTS } from '../loading/environmentManifest.js'
 import { environmentLoader } from '../loading/environmentRuntime.js'
 
@@ -83,14 +82,11 @@ export function useEnvironmentJSON(url) {
   return useSources('json', [url])[0]
 }
 
+// Uploading them is left to the shader preparation before a reserve shows (TankView's WarmScene).
 export function useEnvironmentTextures(input) {
-  const gl = useThree(state => state.gl)
   const object = typeof input === 'object' && !Array.isArray(input)
   const urls = object ? Object.values(input) : Array.isArray(input) ? input : [input]
   const textures = useSources('texture', urls)
-  // Match drei's early upload behaviour. Upload happens ONLY in the active renderer.
-  const signature = textures.map(texture => texture.uuid).join(':')
-  useEffect(() => { for (const texture of textures) gl.initTexture?.(texture) }, [gl, signature]) // eslint-disable-line react-hooks/exhaustive-deps
   const inputSignature = JSON.stringify(input)
   return useMemo(() => {
     const shape = JSON.parse(inputSignature)

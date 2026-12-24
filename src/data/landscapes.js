@@ -42,7 +42,6 @@ const LIMESTONE_KIT = {
   path: '/models/landscape/limestone-boulders.glb',
   textures: {
     color: '/models/landscape/limestone-color.jpg',
-    normal: '/models/landscape/limestone-normal.jpg',
     roughness: '/models/landscape/limestone-roughness.jpg',
   },
   // UVs are re-projected per piece after it is stretched, so the texture repeats every
@@ -271,27 +270,23 @@ export const LANDSCAPES = {
     // Pale sand, so it reads bright against the dark rock as in Jeremy's colour references
     // (2026-10-18); was #a39c80.
     floorColor: '#c4bea2',
-    // Painted rock light and shadow (Landscape.jsx applyRockShade), after the same references:
-    // dark rock under bright water, sunlit tops and dark undersides. The bases are only lightly
-    // darkened (low 0.6, was 0.35): the deep shadow comes with distance (heightFog in species.js).
-    // `warm` tints the sunlit tops toward ochre near the surface, a stand-in for the colour
-    // corals will bring against the blue.
+    // The rock's own colour (sceneryMaterials.js makeRockMaterial), after the same references:
+    // dark rock under bright water. Its sunlit tops and dark undersides are the light's doing.
+    // `warm` is turf and sand settled on what faces up, near the surface: ochre against the blue.
     rockShade: {
-      tone: 0.66, top: 1.2, underside: 0.25, low: 0.6, lowY: -24, highY: -6,
+      tone: 0.56,
       warm: { color: [1.18, 1.02, 0.78], strength: 0.5, yLow: -18, yHigh: 0 },
     },
-    // Sunlight caustics on rock tops and sand (utils/caustics.js), projected in world space and
-    // slanted along the sun (the key light comes from the upper left, x -8 y 12 z 8). Kept
-    // subtle (Jeremy: "dont over do this"): cells about 1.5 WU (37 cm) across, a slow drift,
-    // under half strength by the sand, and gone beyond 60 WU.
+    // Sunlight caustics on everything the sun reaches (utils/caustics.js), projected in world
+    // space along its rays. Kept subtle (Jeremy: "dont over do this"): cells about 2 WU (50 cm)
+    // across, a slow drift, weaker by the sand, and gone beyond 60 WU.
     caustics: {
-      strength: 0.9,
+      strength: 0.65,
       scale: 12,
       speed: 0.02,
-      color: [1.0, 0.97, 0.88],
-      slant: [0.4, -0.4],
       depth: [-24, 0, 0.6],
       fade: [25, 60],
+      soft: 0.45,
     },
     // Scale of the sand's dunes, hummocks and ripples (see sandHeight), in WU.
     floorRelief: 1.65,
@@ -573,7 +568,7 @@ export const LANDSCAPES = {
     kit: LIMESTONE_KIT,
     // 32.6 WU (8 m) under the surface at y 4.6; about 9 m in the troughs.
     floorY: -28,
-    floorColor: '#e6dcb2',
+    floorColor: '#d0c6a4',
     floorRelief: 1.2,
     // Reference-led scenery pass: 22–65 cm shoots with shorter inner leaves, sandy gaps.
     // Instanced segmented planes, noise-texture displacement; no solid obstacle or creature rows.
@@ -588,36 +583,18 @@ export const LANDSCAPES = {
         [-48, -63, 23, 21], [0, -77, 32, 15],
       ],
     },
-    rockShade: {
-      tone: 0.34, top: 0.9, underside: 0.2, low: 0.55, lowY: -28, highY: -18,
-    },
-    // Shallow water throws bright, busy caustics on the sand.
+    rockShade: { tone: 0.34 },
+    // Shallow water throws bright, busy caustics on the sand, and on the rays' backs as they pass
+    // under it (Jeremy, 2026-10-24, after a photo of a devil ray netted in light just under the
+    // surface). Large and slow for the rays' sake: he asked for "larger and slower so it slides
+    // less" over a swimming animal, and one net now lights everything.
     caustics: {
       strength: 1.25,
-      scale: 10,
-      speed: 0.025,
-      color: [1.0, 0.98, 0.9],
-      slant: [0.4, -0.4],
+      scale: 11,
+      speed: 0.015,
       depth: [-28, 0, 0.75],
       fade: [30, 80],
-      // The same light on the animals (Fish.jsx, Biome.jsx), overriding the keys above: the same
-      // world-space net, so it slides over a ray as it swims through it rather than riding on
-      // its skin, on upward-facing skin only. Subtle, and only near the surface: none below
-      // y -10, full at y 2 (the rays swim y -16 to 1). Jeremy, 2026-10-24, after a photo of a
-      // devil ray netted in light just under the surface.
-      // The light is added in proportion to the skin's own colour, and a devil ray's back is
-      // dark, so it needs far more strength than the pale sand to show (0.8 was invisible).
-      // A large, slow net (dev_5, Jeremy: "larger and slower so it slides less"): a ray
-      // swimming 0.7 m/s crosses a 5 WU net's cells about every second, which read as busy
-      // across a whole school; at 11 WU (about three cells over a ray's back) and less than
-      // half the sand's drift it passes over each ray about twice as slowly.
-      fish: {
-        strength: 2.6,
-        scale: 11,
-        speed: 0.01,
-        depth: [-10, 2, 0],
-        fade: [30, 90],
-      },
+      soft: 0.3,
     },
     sandMax: -6,
     maxTop: -14,

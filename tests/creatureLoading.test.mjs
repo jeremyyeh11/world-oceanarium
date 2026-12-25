@@ -114,9 +114,10 @@ test('the loading screen says it is the animals, with Retry and a way back', asy
     globalThis.__dive = state
     return renderToStaticMarkup(createElement(EnvironmentLoader, { tank, creaturesMissing }))
   }
-  // The animals' line also wins when the files failed too: Retry asks for both.
+  // The animals' line also wins when the files failed too: Retry asks for both. It takes the focus
+  // each time it comes back, so a second Enter tries again.
   for (const state of [dive('activating'), dive('error', 'a file failed')]) {
-    assert.match(screen(state, true), /aria-busy="false".*Signal lost.*The animals did not load\..*>Retry<.*>Reserves</s)
+    assert.match(screen(state, true), /aria-busy="false".*Signal lost.*The animals did not load\..*autofocus[^>]*>Retry<.*>Reserves</s)
   }
   assert.match(screen(dive('error', 'a file failed'), false), /Signal lost.*a file failed.*>Retry</s)
   assert.doesNotMatch(screen(dive('activating'), false), /Signal lost|did not load|Retry/)
@@ -180,6 +181,7 @@ test('a clean build reads production, and an empty or unknown answer is a failur
   answer(ROWS)
   const { current } = await mountHook('v1.0.0')
   assert.match(requests[0].url, /\/creatures\?/)
+  assert.equal(requests[0].headers.apikey, 'k')
   assert.deepEqual([current.source, current.creatures.length, current.error, missing(current)], ['supabase', 2, null, false])
   for (const rows of [[], [{ id: 1, species: 'not-in-this-build' }]]) {
     answer(rows)
@@ -206,7 +208,7 @@ test('animals on screen are never reported missing', async () => {
 })
 
 test('asking again after a failure recovers', async () => {
-  answer(offline, status(500), ROWS)
+  answer(offline, status(500), never, ROWS)
   const hook = await mountHook('v1.0.0')
   assert.ok(missing(hook.current))
   assert.match(hook.current.error, /Failed to fetch/)
@@ -216,7 +218,10 @@ test('asking again after a failure recovers', async () => {
   assert.match(hook.current.error, /500/)
   hook.current.reload()
   await hook.settle()
-  assert.deepEqual([hook.current.creatures.length, hook.current.error, requests.length], [2, null, 3])
+  assert.ok(!missing(hook.current), 'the failure goes away while it asks')
+  hook.current.reload()
+  await hook.settle()
+  assert.deepEqual([hook.current.creatures.length, hook.current.error, requests.length], [2, null, 4])
 })
 
 test('an aborted request reports nothing', async () => {

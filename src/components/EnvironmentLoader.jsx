@@ -93,7 +93,7 @@ export default function EnvironmentLoader({ tank, creaturesMissing = false, onDo
       >
         {failed && (
           <div className="environment-loader-actions">
-            <button type="button" className="crt-button crt-button--lumen" onClick={retry}>Retry</button>
+            <button type="button" className="crt-button crt-button--lumen" autoFocus onClick={retry}>Retry</button>
             <button type="button" className="crt-button" onClick={onBack}>Reserves</button>
           </div>
         )}

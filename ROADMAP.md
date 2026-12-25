@@ -15,7 +15,7 @@ Status labels:
 
 ### Launch checklist fixes
 
-Status: `Current in development` — `v0.53.1-dev_1` (2026-12-25), branch `fix/launch-checklist`, from a launch
+Status: `Current in development` — `v0.53.1-dev_2` (2026-12-25), branch `fix/launch-checklist`, from a launch
 checklist run against clean `v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
 
 - [x] `npm audit`: 12 packages with known advisories down to none.

@@ -10,7 +10,7 @@ Versioning convention notes:
 
 ## v0.53.1 — Launch checklist fixes
 
-Status: in development (`v0.53.1-dev_1`, 2026-12-25), branch `fix/launch-checklist`. Awaiting Jeremy's review.
+Status: in development (`v0.53.1-dev_2`, 2026-12-25), branch `fix/launch-checklist`. Awaiting Jeremy's review.
 Fixes from a launch checklist run against clean `v0.53.0`; what it left open is in ROADMAP (Launch checklist
 follow-ups).
 
@@ -21,6 +21,8 @@ follow-ups).
   failed request opened an empty reserve, and one that never answered kept the loading screen up for good.
 - The species counts on the landing card and the reserve cards stay blank until the animals are in,
   instead of showing 0 or only the corals.
+- After any failure, that screen fits a phone held sideways with the browser's bars showing, and Retry has
+  the keyboard focus each time it appears.
 
 ### Sharing and search
 

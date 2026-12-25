@@ -8,6 +8,33 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
+## v0.53.1 — Launch checklist fixes
+
+Status: in development (`v0.53.1-dev_1`, 2026-12-25), branch `fix/launch-checklist`. Awaiting Jeremy's review.
+Fixes from a launch checklist run against clean `v0.53.0`; what it left open is in ROADMAP (Launch checklist
+follow-ups).
+
+### Loading
+
+- No reserve opens without its animals. When their request fails, comes back empty or gives no answer in
+  20 seconds, the loading screen says so and offers Retry; picking a reserve asks again too. Before, a
+  failed request opened an empty reserve, and one that never answered kept the loading screen up for good.
+- The species counts on the landing card and the reserve cards stay blank until the animals are in,
+  instead of showing 0 or only the corals.
+
+### Sharing and search
+
+- The page has a description, share tags and a picture (`public/share.jpg`), so a shared link shows where
+  it leads. Its title is now World Oceanarium, not "oceanarium".
+- `robots.txt` and `sitemap.xml` point search engines at the site's one page.
+- A wrong address shows a page in the site's own look with a way back (`404.html`, built with the app)
+  instead of Vercel's plain text.
+
+### Dependencies
+
+- `npm audit fix` clears 12 packages with known advisories (2 critical, 6 high), Vite 6.4.2 to 6.4.6
+  among them. Patch and minor versions only; the ranges in `package.json` stay as they were.
+
 ## v0.53.0 — Lighting redesign on a new renderer
 
 Status: clean `v0.53.0` (2026-12-24), accepted from `v0.53.0-dev_5`, branch `feat/painted-water`, which continues

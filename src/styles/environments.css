@@ -277,7 +277,7 @@
   100% { opacity: 0; visibility: hidden; }
 }
 
-/* Retry / back, shown only when the reserve failed to load. */
+/* Retry / back, shown only when the reserve or its animals failed to load. */
 .environment-loader-actions {
   display: flex;
   justify-content: center;
@@ -286,6 +286,7 @@
 }
 
 .environment-loader-actions .crt-button {
+  min-height: 2.75rem;
   padding: 0.55rem 1.1rem;
   font-size: 0.85rem;
 }

@@ -320,8 +320,9 @@ export default function TankView({ biome, tank = null, creatures, creatureDataLo
   const visibleDebugVisuals = debugMode && !hidden && !screenshotMode
   const visibleDebugPanel = visibleDebugVisuals
   const environment = environmentLoading.environments[tank?.id]
-  // Files in, corals placed and creatures known: the scene is whole and can be prepared.
-  const sceneBuilt = Boolean(environment?.assetsReady) && environment.sceneTasks === 0 && !creatureDataLoading
+  // Files, corals and animals in: the scene is whole and can be prepared. It never is without the
+  // animals; the loading screen says when they did not load (EnvironmentLoader.jsx).
+  const sceneBuilt = Boolean(environment?.assetsReady) && environment.sceneTasks === 0 && creatures.length > 0
     && environmentLoading.requestedId === tank?.id && ['assets-ready', 'activating', 'ready'].includes(environmentLoading.phase)
   const population = useMemo(() => reservePopulation(creatures, tank, biome?.id), [creatures, tank, biome?.id])
   const canQueueDebugSunBask = debugMode && zoomActive && selectedCreature && isMolaCreature(selectedCreature)

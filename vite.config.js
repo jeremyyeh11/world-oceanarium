@@ -45,6 +45,8 @@ export default defineConfig(({ command }) => ({
   plugins: [onlyWebGPURenderer(), react()],
   define: { __ASSET_VERSIONS__: JSON.stringify(command === 'build' ? assetVersions() : {}) },
   build: {
+    // The 404 page is built with the app, not copied from public/, so both use the same hashed fonts.
+    rollupOptions: { input: ['index.html', '404.html'].map(page => fileURLToPath(new URL(page, import.meta.url))) },
     // Small font subsets stay files: inlined, every visitor would download all of them.
     assetsInlineLimit: file => (file.endsWith('.woff2') ? false : undefined),
   },

@@ -98,6 +98,8 @@ export default function App() {
   const audioResumeTimers = useRef([])
   const audioNeedsGestureResume = useRef(false)
   const creatureData = useCreatures()
+  // The animals did not load. Every reserve waits for them, so the loading screen says so.
+  const creaturesMissing = !creatureData.loading && creatureData.creatures.length === 0
 
   // Persisted swim state (fishRuntimeStore) is keyed by creature id and only ever grows as tanks
   // are visited. When the live data set changes, drop snapshots for creatures that no longer
@@ -485,13 +487,14 @@ export default function App() {
   // The landing descent follows the first reserve warming under the gate: the one the
   // selector ranked first, which rankTanks requested.
   const bootTank = TANKS.find(t => t.id === (environmentLoading.requestedId ?? tankRanking?.[0])) ?? null
-  const bootDescent = environmentProgress(environmentLoading, bootTank?.id)
+  const bootDescent = environmentProgress(environmentLoading, bootTank?.id, creaturesMissing)
   // Per tank: its live species on this build's roster (`creaturesForTank`), plus those that live in
-  // its landscape (`landscapeSpecies`, the corals), which have no rows.
-  const speciesByTank = new Map(TANKS.map(tank => [tank.id, new Set([
+  // its landscape (`landscapeSpecies`, the corals), which have no rows. Empty until the animals are
+  // in: the corals alone would read as the whole count.
+  const speciesByTank = new Map(TANKS.map(tank => [tank.id, new Set(creatureData.creatures.length > 0 ? [
     ...creaturesForTank(creatureData.creatures, tank).map(creature => creature.species),
     ...(tank.landscapeSpecies ?? []),
-  ])]))
+  ] : [])]))
   const speciesCountByTank = new Map([...speciesByTank].map(([id, species]) => [id, species.size]))
   // The landing count is the union of the tanks, so rows for species no tank on this build shows
   // yet (one written ahead of its release, a hidden stand-in) are not counted.
@@ -513,6 +516,8 @@ export default function App() {
   // same canvas.
   const enterTank = (tankId) => {
     setViewingTankId(tankId)
+    // Every dive asks again for animals that did not load.
+    if (creaturesMissing) creatureData.reload()
     const env = environmentLoading
     const warm = tankId === mountedId && env.requestedId === tankId && env.phase === 'ready' && env.activeId === tankId
     if (!warm && (env.requestedId !== tankId || env.phase === 'error')) requestEnvironment(tankId)
@@ -520,8 +525,10 @@ export default function App() {
     setLoaderOpen(true)
   }
 
+  // The animals, the reserve's files, or both when the connection dropped.
   const retryTank = () => {
-    if (viewingTankId) requestEnvironment(viewingTankId)
+    if (creaturesMissing) creatureData.reload()
+    if (viewingTankId && environmentLoading.phase === 'error') requestEnvironment(viewingTankId)
   }
 
   // Leaving pauses the tank under the selector rather than unmounting it, so the WebGL
@@ -561,6 +568,7 @@ export default function App() {
         <EnvironmentLoader
           key={tankVisit}
           tank={viewingTank}
+          creaturesMissing={creaturesMissing}
           onDone={closeLoader}
           onRetry={retryTank}
           onBack={returnToSelector}

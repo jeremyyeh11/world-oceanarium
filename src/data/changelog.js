@@ -8,6 +8,16 @@
 // Each change is `new` (something to see or do) or `fix` (something that was wrong).
 export const VISITOR_CHANGELOG = [
   {
+    version: 'v0.53.1',
+    date: '2026-12-25',
+    title: 'Help when loading fails',
+    changes: [
+      ['fix', 'If the animals do not load, the oceanarium now says so and lets you try again, instead of opening an empty reserve or loading without end.'],
+      ['fix', 'A wrong address now opens a page with a way back to the oceanarium.'],
+      ['new', 'A shared link to the oceanarium now shows a picture and a short description.'],
+    ],
+  },
+  {
     version: 'v0.53.0',
     date: '2026-12-24',
     title: 'New light in every reserve',

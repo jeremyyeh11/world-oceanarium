@@ -45,7 +45,7 @@ Important paths:
 - `src/components/Biome.jsx` — renders a tank's curated creature assemblage (see `docs/tank-design.md`)
 - `src/components/Seagrass.jsx`, `src/components/seagrassGeometry.js` — The Shallows' patchy ribbon meadow: sand-rooted instanced planes, generated noise-texture sway, shared coral sway clock; settings in `landscapes.js`, scenery contract in `docs/procedural/coral-sway.md`
 - `src/components/TankView.jsx` — tank UI, debug mode, follow selection, controls
-- `src/hooks/useCreatures.js` — Supabase/local creature source routing
+- `src/hooks/useCreatures.js` — Supabase/local creature source routing; the request and its time limit are in `src/utils/creatureRows.js`. What a visitor sees when it fails: `docs/environment-loading.md`, Missing animals
 - `src/loading/`, `src/hooks/useEnvironmentLoading.js` — budgeted environment/source lifecycle and the loading-UI contract (selector, loading screen: `EnvironmentSelector.jsx`, `EnvironmentLoader.jsx`); read `docs/environment-loading.md` before adding preload/cache owners
 - `src/hooks/useOceanAudio.js` — Web Audio graph and SFX
 - `src/data/species.js` — species templates (incl. `tempo`), `TANKS` curation layer, biological facts
@@ -70,6 +70,7 @@ Important paths:
 - `CHANGELOG.md` — categorized release-bucket notes
 - `ROADMAP.md` — active TODOs, release blockers, and review follow-ups ordered by current work, priority, then chronology
 - `public/models/` and `public/audio/` — shipped assets
+- `index.html`, `404.html`, `public/robots.txt`, `public/sitemap.xml`, `public/share.jpg` — what search engines, shared links and wrong addresses get. The site's address stands in `index.html`, `robots.txt` and `sitemap.xml`: a new domain changes all three (`tests/sitePages.test.mjs`). `404.html` is a second page of the build without scripts; `npm run dev` and `npm run preview` answer a wrong address with the app, so open `/404.html` there
 
 **Stop and ask before implementing a new motion architecture.** If a supplied asset
 needs motion that no type in `docs/procedural/README.md`'s index covers, do not invent

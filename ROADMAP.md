@@ -13,6 +13,17 @@ Status labels:
 
 ## Current work
 
+### Launch checklist fixes
+
+Status: `Current in development` — `v0.53.1-dev_1` (2026-12-25), branch `fix/launch-checklist`, from a launch
+checklist run against clean `v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
+
+- [x] `npm audit`: 12 packages with known advisories down to none.
+- [x] Page description, share image, `robots.txt` and `sitemap.xml`.
+- [x] A 404 page in the site's own look.
+- [x] The loading screen says when the animals did not load, with Retry; no reserve opens without them.
+- [ ] Jeremy's review of the share image, the 404 page and that message.
+
 ### Photo mode
 
 Status: `Backlog` — Jeremy (2026-12-23): "we might want to do some special filter effects next time for photo mode".
@@ -932,6 +943,26 @@ Still open, unblocked:
 
 Explicitly rejected — do not re-propose:
 - `backdrop-filter` cleanup over the live canvas. `crt-retrofit.css` already zeroes `.tank-switcher`, `.tank-back-button`, `.fish-search-input`, `.screenshot-help-card`, `.debug-panel` and `.focus-hint`; what survives the cascade is small buttons and the encyclopedia panels, which is not worth the churn.
+
+#### Launch checklist follow-ups
+
+Status: `Backlog` — left open by the launch checklist run against clean `v0.53.0` (2026-12-25, `v0.53.1` bucket).
+
+Subtasks:
+- [ ] Turning a phone on its side at the landing card puts Dive in below the screen, and no swipe reaches it
+  (`.landing-gate` hides its overflow; emulated phone, 390 x 844 turned, `v0.53.0`).
+- [ ] Keyboard focus on the bright buttons (Dive in, Retry) cannot be seen: `.crt-button--lumen` drops the outline and its
+  notched shape cuts the glow off.
+- [ ] A browser smoke test in CI: the tests never open the page.
+- [ ] Error tracking and an uptime alert, so a broken page is noticed before a visitor reports it.
+- [ ] A restore script for the creature backups, and one tested restore; `npm run backup:creatures` only writes them.
+- [ ] A slow-network check of the first load and of entering a reserve.
+- [ ] A privacy page: the site runs Vercel Analytics and Speed Insights.
+- [ ] Structured data for search engines.
+- [ ] An accessibility audit.
+- [ ] Written rollback steps for a bad release.
+- [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
+- [ ] README's current-release paragraph, which still describes `v0.14.0`.
 
 ## Feature backlog
 

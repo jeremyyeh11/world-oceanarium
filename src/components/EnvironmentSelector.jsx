@@ -114,7 +114,7 @@ export default function EnvironmentSelector({ tanks, biomesById, speciesCountByT
                   {tank.tagline && <span className="environment-card-tagline">{tank.tagline}</span>}
                   {tank.description && <span className="environment-card-description">{tank.description}</span>}
                   <span className="environment-card-footer">
-                    <span><b>{count}</b> species</span>
+                    <span>{count > 0 && <><b>{count}</b> species</>}</span>
                     <span className="environment-card-cta" aria-hidden="true">Dive ▼</span>
                   </span>
                 </span>

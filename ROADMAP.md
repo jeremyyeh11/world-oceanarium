@@ -949,8 +949,10 @@ Explicitly rejected — do not re-propose:
 Status: `Backlog` — left open by the launch checklist run against clean `v0.53.0` (2026-12-25, `v0.53.1` bucket).
 
 Subtasks:
-- [ ] Turning a phone on its side at the landing card puts Dive in below the screen, and no swipe reaches it
-  (`.landing-gate` hides its overflow; emulated phone, 390 x 844 turned, `v0.53.0`).
+- [ ] The landing card is taller (467 px) than a phone held sideways, and `.landing-gate` hides its overflow. Turning
+  the phone puts Dive in below the screen, out of reach of a swipe; opening the page sideways cuts off the logo.
+- [ ] Enter on the landing card opens a reserve behind it, with nothing to see: `EnvironmentSelector.jsx` takes the
+  focus back from Dive in when the first reserve mounts, 0.4 to 1.6 s in.
 - [ ] Keyboard focus on the bright buttons (Dive in, Retry) cannot be seen: `.crt-button--lumen` drops the outline and its
   notched shape cuts the glow off.
 - [ ] A browser smoke test in CI: the tests never open the page.

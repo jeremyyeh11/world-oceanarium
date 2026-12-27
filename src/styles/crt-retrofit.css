@@ -186,6 +186,12 @@ body {
   filter: drop-shadow(0 0 12px rgba(127, 220, 242, 0.45));
 }
 
+/* The same ring as .crt-button (crt.css). */
+.screenshot-help-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -8px;
+}
+
 /* --- debug panel: type only, the layout is deliberately dense -------------- */
 
 .debug-panel,

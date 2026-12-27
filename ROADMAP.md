@@ -15,14 +15,15 @@ Status labels:
 
 ### Launch checklist fixes
 
-Status: `Current in development` — `v0.53.1-dev_2` (2026-12-25), branch `fix/launch-checklist`, from a launch
+Status: `Current in development` — `v0.53.1-dev_3` (2026-12-27), branch `fix/launch-checklist`, from a launch
 checklist run against clean `v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
 
 - [x] `npm audit`: 12 packages with known advisories down to none.
 - [x] Page description, share image, `robots.txt` and `sitemap.xml`.
 - [x] A 404 page in the site's own look.
 - [x] The loading screen says when the animals did not load, with Retry; no reserve opens without them.
-- [ ] Jeremy's review of the share image, the 404 page and that message.
+- [x] The landing card fits a phone held sideways, Enter always starts the dive, and the notched buttons show the keyboard focus.
+- [ ] Jeremy's review of the share image, the 404 page, that message and the sideways landing card.
 
 ### Photo mode
 
@@ -949,19 +950,15 @@ Explicitly rejected — do not re-propose:
 Status: `Backlog` — left open by the launch checklist run against clean `v0.53.0` (2026-12-25, `v0.53.1` bucket).
 
 Subtasks:
-- [ ] The landing card is taller (467 px) than a phone held sideways, and `.landing-gate` hides its overflow. Turning
-  the phone puts Dive in below the screen, out of reach of a swipe; opening the page sideways cuts off the logo.
-- [ ] Enter on the landing card opens a reserve behind it, with nothing to see: `EnvironmentSelector.jsx` takes the
-  focus back from Dive in when the first reserve mounts, 0.4 to 1.6 s in.
-- [ ] Keyboard focus on the bright buttons (Dive in, Retry) cannot be seen: `.crt-button--lumen` drops the outline and its
-  notched shape cuts the glow off.
 - [ ] A browser smoke test in CI: the tests never open the page.
 - [ ] Error tracking and an uptime alert, so a broken page is noticed before a visitor reports it.
 - [ ] A restore script for the creature backups, and one tested restore; `npm run backup:creatures` only writes them.
 - [ ] A slow-network check of the first load and of entering a reserve.
 - [ ] A privacy page: the site runs Vercel Analytics and Speed Insights.
 - [ ] Structured data for search engines.
-- [ ] An accessibility audit.
+- [ ] An accessibility audit. Already known: the closed controls menu keeps its buttons in the Tab order, unseen; a
+  reserve card with the focus only brightens a little (its chamfered shape cuts the glow off); with the browser's text
+  at 150% or more, the landing title runs off the right of an upright phone.
 - [ ] Written rollback steps for a bad release.
 - [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
 - [ ] README's current-release paragraph, which still describes `v0.14.0`.

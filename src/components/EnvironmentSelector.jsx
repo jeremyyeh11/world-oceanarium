@@ -24,18 +24,21 @@ function swatchFor(tank, biome) {
   return `linear-gradient(180deg, ${base} 0%, #061a2c 70%, #02060d 100%)`
 }
 
-export default function EnvironmentSelector({ tanks, biomesById, speciesCountByTank, initialTankId = null, onRank, onSelect }) {
+export default function EnvironmentSelector({ tanks, biomesById, speciesCountByTank, initialTankId = null, covered = false, onRank, onSelect }) {
   const [pickedId, setPickedId] = useState(null)
   const pickTimer = useRef(null)
   const listRef = useRef(null)
 
   // Focus lands on the last tank visited (or the first), so a keyboard viewer coming
-  // back up can dive straight back in, or arrow to the next one.
+  // back up can dive straight back in, or arrow to the next one. Under the landing gate
+  // (`covered`) it waits: Enter there is for the gate's own dive. A dialog on top keeps the
+  // focus: the tank's files can fail during the dive, and the card that says so has Reload.
   useEffect(() => {
+    if (covered || document.querySelector('[aria-modal="true"]')) return
     const target = listRef.current?.querySelector(`[data-tank-id="${initialTankId}"]`)
       ?? listRef.current?.querySelector('.environment-card')
     target?.focus({ preventScroll: true })
-  }, [initialTankId])
+  }, [initialTankId, covered])
 
   // On leaving only: a reserve that finishes loading just after a pick changes `initialTankId`, and
   // clearing the timer then would leave every card disabled for good.
@@ -68,7 +71,14 @@ export default function EnvironmentSelector({ tanks, biomesById, speciesCountByT
     pickTimer.current = window.setTimeout(() => onSelect?.(tankId), prefersReducedMotion() ? PICK_REDUCED_MS : PICK_MS)
   }
 
-  const moveFocus = (event) => {
+  // Held since the dive, Enter or Space would pick the card that has only just taken the focus. Both key
+  // events: Space acts on its keydown, Enter on its keypress, which Safari can send here without the other.
+  const ignoreHeld = (event) => {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+  }
+
+  const handleKey = (event) => {
+    ignoreHeld(event)
     const keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
     const step = keys[event.key]
     if (!step) return
@@ -80,14 +90,14 @@ export default function EnvironmentSelector({ tanks, biomesById, speciesCountByT
   }
 
   return (
-    <div className={`environment-selector${pickedId ? ' is-picking' : ''}`} role="region" aria-labelledby="environment-selector-title">
+    <div className={`environment-selector${pickedId ? ' is-picking' : ''}`} role="region" aria-labelledby="environment-selector-title" inert={covered}>
       <div className="environment-selector-inner">
         <header className="environment-selector-header">
           <p className="environment-selector-eyebrow">Live feed · {tanks.length} reserves</p>
           <h1 id="environment-selector-title" className="environment-selector-title">Choose a reserve</h1>
         </header>
 
-        <div className="environment-list" ref={listRef} onKeyDown={moveFocus}>
+        <div className="environment-list" ref={listRef} onKeyDown={handleKey} onKeyPress={ignoreHeld}>
           {tanks.map((tank, index) => {
             const count = speciesCountByTank.get(tank.id) ?? 0
             const depth = reserveDepthLabel(tank)

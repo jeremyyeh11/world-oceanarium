@@ -553,13 +553,15 @@ export default function App() {
     <>
       {page}
       {/* Mounted under the landing gate, so the dive clears straight onto it and its
-          ranking can start warming the likeliest tank while the gate is still up. */}
+          ranking can start warming the likeliest tank while the gate is still up. Every
+          control behind the gate is inert until then: Tab and Enter belong to the gate. */}
       {!inTank && (
         <EnvironmentSelector
           tanks={TANKS}
           biomesById={BIOME_BY_ID}
           speciesCountByTank={speciesCountByTank}
           initialTankId={mountedId}
+          covered={landingOpen}
           onRank={rankTanks}
           onSelect={enterTank}
         />
@@ -595,7 +597,7 @@ export default function App() {
         </button>
       )}
       {!screenshotMode && (
-        <div className={`top-controls${topMenuOpen ? ' is-open' : ''}`} ref={topControlsRef}>
+        <div className={`top-controls${topMenuOpen ? ' is-open' : ''}`} ref={topControlsRef} inert={landingOpen}>
           {/* Search and the Atlas both lead to a followed fish or a full-screen page; the
               diver keeps only the menu, which is also the way back up on a phone. */}
           {inTank && !diverMode && <SearchControl creatures={creatureData.creatures} active />}
@@ -756,6 +758,7 @@ export default function App() {
         <button
           className="app-version-footnote"
           type="button"
+          inert={landingOpen}
           aria-label="Show changelog"
           aria-haspopup="dialog"
           onPointerUp={handleDebugTap}

@@ -9,10 +9,12 @@
 export const VISITOR_CHANGELOG = [
   {
     version: 'v0.53.1',
-    date: '2026-12-25',
-    title: 'Help when loading fails',
+    date: '2026-12-27',
+    title: 'An easier way in',
     changes: [
+      ['fix', 'The welcome screen now fits a phone held sideways, with Dive in always in reach.'],
       ['fix', 'If the animals do not load, the oceanarium now says so and lets you try again, instead of opening an empty reserve or loading without end.'],
+      ['fix', 'On a keyboard, Enter now always starts the dive, and Dive in is outlined when you are on it.'],
       ['fix', 'A wrong address now opens a page with a way back to the oceanarium.'],
       ['new', 'A shared link to the oceanarium now shows a picture and a short description.'],
     ],

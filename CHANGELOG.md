@@ -10,7 +10,7 @@ Versioning convention notes:
 
 ## v0.53.1 — Launch checklist fixes
 
-Status: in development (`v0.53.1-dev_2`, 2026-12-25), branch `fix/launch-checklist`. Awaiting Jeremy's review.
+Status: in development (`v0.53.1-dev_3`, 2026-12-27), branch `fix/launch-checklist`. Awaiting Jeremy's review.
 Fixes from a launch checklist run against clean `v0.53.0`; what it left open is in ROADMAP (Launch checklist
 follow-ups).
 
@@ -23,6 +23,19 @@ follow-ups).
   instead of showing 0 or only the corals.
 - After any failure, that screen fits a phone held sideways with the browser's bars showing, and Retry has
   the keyboard focus each time it appears.
+
+### Landing screen
+
+- The landing card fits a phone held sideways: it opens at its rule, with the name on the left and Dive in on the
+  right. Before, turning the phone put Dive in below the screen, out of reach, and opening the page sideways cut
+  off the logo. Where the card is still too tall (a very low window, very large text), the screen scrolls down to the
+  rest of it.
+- Enter and Space start the dive whatever has loaded behind the card. Once a reserve had, they used to open it there,
+  with nothing to see. Everything behind the card is now out of the keyboard's reach until the dive has cleared it; then
+  the first reserve card has the focus, and a key still held down does not pick it.
+- The notched buttons (Dive in, Retry, Reserves, Reload, Close, and OK in screenshot mode) show the keyboard focus: a
+  ring inside the key, where that shape does not cut it off. On the bright ones (Dive in, Retry, Reload) nothing used to
+  change. No ring after a tap or a click.
 
 ### Sharing and search
 

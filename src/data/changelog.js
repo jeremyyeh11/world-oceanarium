@@ -14,6 +14,7 @@ export const VISITOR_CHANGELOG = [
     changes: [
       ['fix', 'The welcome screen now fits a phone held sideways, with Dive in always in reach.'],
       ['fix', 'If the animals do not load, the oceanarium now says so and lets you try again, instead of opening an empty reserve or loading without end.'],
+      ['fix', 'On iPhone, iPad and in Safari, a lost connection no longer keeps the reserves shut: Reload now brings them back.'],
       ['fix', 'On a keyboard, Enter now always starts the dive, and Dive in is outlined when you are on it.'],
       ['fix', 'A wrong address now opens a page with a way back to the oceanarium.'],
       ['new', 'A shared link to the oceanarium now shows a picture and a short description.'],

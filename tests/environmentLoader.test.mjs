@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import { createEnvironmentLoader } from '../src/loading/environmentLoader.js'
 import { createEnvironmentManifests, ENVIRONMENT_MANIFESTS } from '../src/loading/environmentManifest.js'
 import { SPECIES, TANKS } from '../src/data/species.js'
 import { compileEnvironmentScene, holdScene } from '../src/loading/compileEnvironmentScene.js'
 import { runSlicedPreparation } from '../src/loading/runSlicedPreparation.js'
+import { MISSING_CODE } from '../src/utils/missingCode.js'
 
 const asset = name => ({ key: `gltf:${name}`, url: name, kind: 'gltf', estimatedBytes: 10 })
 const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve() }
@@ -435,5 +437,18 @@ for (const stage of ['setup', 'iteration']) {
   assert.equal(disposed.length, 38)
   loader.dispose()
   assert.equal(disposed.length, 40)
+}
+// The code that reads the files is a file too. Without it the reserve fails with the words that make the
+// loading screen offer Reload.
+{
+  const lost = registerHooks({ resolve(name, context, next) {
+    if (name.endsWith('/environmentAssetAdapter.js')) throw new TypeError('Importing a module script failed.')
+    return next(name, context)
+  } })
+  const { environmentLoader } = await import('../src/loading/environmentRuntime.js')
+  const [{ id }] = TANKS
+  assert.deepEqual(await environmentLoader.select(id), { id, status: 'error', error: MISSING_CODE })
+  environmentLoader.dispose()
+  lost.deregister()
 }
 console.log('environment loader: priority, cancellation, errors/retry, shared leases, budgets, retirement, idle/decode pressure, scene barriers, Suspense, disposal and 40-environment retention passed')

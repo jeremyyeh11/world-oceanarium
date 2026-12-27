@@ -103,14 +103,34 @@ test('once the card is gone, everything behind it is within reach again', async 
   const left = draw()
   assert.ok(left.some(({ props }) => 'covered' in props) && !left.some(({ props }) => props.onEnter), 'the reserves, and no card')
   assert.deepEqual(left.filter(({ props }) => props.covered || props.inert), [])
+  const list = () => draw().find(({ props }) => 'covered' in props).props
+  assert.equal(list().atlasOpen, false)
+  left.find(({ props }) => props['aria-label'] === 'Open THE ATLAS').props.onClick()
+  assert.equal(list().atlasOpen, true, 'the list knows what is on top of it')
+})
+
+test('the version label opens the changelog from the keyboard too', async () => {
+  const draw = mount(await load('src/App.jsx', { ...HOOKS, ...BROWSER }))
+  const press = detail => draw().find(({ props }) => props['aria-label'] === 'Show changelog').props.onClick({ detail })
+  const open = () => draw().some(({ props }) => props.onClose)
+  press(1)
+  assert.equal(open(), false, 'a tap or a click was counted already, as its pointer came up')
+  press(0)
+  assert.equal(open(), true)
 })
 
 const EnvironmentSelector = await load('src/components/EnvironmentSelector.jsx', HOOKS)
 globalThis.getComputedStyle = () => ({ gridTemplateColumns: '1fr' })
 globalThis.ResizeObserver = class { observe() {} disconnect() {} }
 
-test('the reserve list takes the focus once the card is gone, not when a reserve loads', () => {
-  for (const dialog of [null, 'The reserves could not open']) {
+// The app's own notice that a code file is missing, as it stands on the page.
+const LoadErrorBoundary = await load('src/components/LoadErrorBoundary.jsx', {})
+const boundary = new LoadErrorBoundary({ title: 'The reserves could not open' })
+boundary.state = LoadErrorBoundary.getDerivedStateFromError()
+const NOTICE = renderToStaticMarkup(boundary.render())
+
+test('the reserve list takes the focus once nothing is on top of it, not when a reserve loads', () => {
+  for (const [name, onTop, page] of [['the landing card', { covered: true }, ''], ['the Atlas', { atlasOpen: true }, ''], ['a notice', {}, NOTICE]]) {
     let focused = null
     let ranking = null
     const card = ({ id }) => ({ focus() { focused = id } })
@@ -118,15 +138,15 @@ test('the reserve list takes the focus once the card is gone, not when a reserve
       const tank = selector === '.environment-card' ? TANKS[0] : TANKS.find(({ id }) => selector === `[data-tank-id="${id}"]`)
       return tank ? card(tank) : null
     } }
-    globalThis.document = { querySelector: () => dialog }
+    globalThis.document = { querySelector: selector => (page.includes(selector.slice(1, -1)) ? {} : null) }
     const draw = mount(EnvironmentSelector, () => list)
     const props = { tanks: TANKS, biomesById: new Map(), speciesCountByTank: new Map(), onRank: ids => { ranking = ids } }
-    draw({ ...props, covered: true })
-    assert.equal(ranking.length, TANKS.length, 'the first reserve can start warming behind the card')
-    draw({ ...props, covered: true, initialTankId: TANKS[1].id })
-    assert.equal(focused, null)
-    draw({ ...props, covered: false, initialTankId: TANKS[1].id })
-    assert.equal(focused, dialog ? null : TANKS[1].id, 'a dialog on top keeps it')
+    draw({ ...props, ...onTop })
+    assert.equal(ranking.length, TANKS.length, 'the first reserve can start warming behind it')
+    draw({ ...props, ...onTop, initialTankId: TANKS[1].id })
+    assert.equal(focused, null, `${name} keeps it`)
+    draw({ ...props, initialTankId: TANKS[1].id })
+    assert.equal(focused, page ? null : TANKS[1].id, `after ${name}`)
   }
   delete globalThis.document
 })
@@ -145,19 +165,20 @@ test('a key held since the dive picks no reserve', () => {
   }
 })
 
-test('Enter, Space and Escape on the card press Dive in, once', async () => {
+test('Enter, Space and Escape on the card press Dive in, once, and the dive ends on the reserves', async () => {
   globalThis.HTMLButtonElement = class {}
   const LandingGate = await load('src/components/LandingGate.jsx', { ...HOOKS, DiveDescent: NOTHING })
   for (const key of ['Enter', ' ', 'Escape']) {
     const listeners = {}
     let focused = null
     const heard = []
-    globalThis.window = { addEventListener: (type, run) => { listeners[type] = run }, removeEventListener() {}, setTimeout() {}, clearTimeout() {} }
+    const timers = []
+    globalThis.window = { addEventListener: (type, run) => { listeners[type] = run }, removeEventListener() {}, setTimeout: run => timers.push(run), clearTimeout() {} }
     const draw = mount(LandingGate, ({ role, tabIndex, onClick }) => ({
       focus() { if (tabIndex !== undefined) focused = role },
       click() { heard.push('click'); onClick() },
     }))
-    const props = { speciesCount: 1, onDive() { heard.push('dive') } }
+    const props = { speciesCount: 1, onDive() { heard.push('dive') }, onEnter() { heard.push('enter') } }
     draw(props)
     assert.equal(focused, 'dialog', 'not the button: a browser outlines a button that a script focuses on load')
     listeners.keydown({ key, target: new globalThis.HTMLButtonElement() })
@@ -167,6 +188,8 @@ test('Enter, Space and Escape on the card press Dive in, once', async () => {
       draw(props)
     }
     assert.deepEqual(heard, ['click', 'dive'], `${key}: a real click, so it sounds like one`)
+    while (timers.length) { timers.shift()(); draw(props) }
+    assert.deepEqual(heard, ['click', 'dive', 'enter'], 'with no word from the first reserve, the time limit opens the gate')
   }
   delete globalThis.window
 })

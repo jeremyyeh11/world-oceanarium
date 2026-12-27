@@ -24,21 +24,22 @@ function swatchFor(tank, biome) {
   return `linear-gradient(180deg, ${base} 0%, #061a2c 70%, #02060d 100%)`
 }
 
-export default function EnvironmentSelector({ tanks, biomesById, speciesCountByTank, initialTankId = null, covered = false, onRank, onSelect }) {
+export default function EnvironmentSelector({ tanks, biomesById, speciesCountByTank, initialTankId = null, covered = false, atlasOpen = false, onRank, onSelect }) {
   const [pickedId, setPickedId] = useState(null)
   const pickTimer = useRef(null)
   const listRef = useRef(null)
 
   // Focus lands on the last tank visited (or the first), so a keyboard viewer coming
   // back up can dive straight back in, or arrow to the next one. Under the landing gate
-  // (`covered`) it waits: Enter there is for the gate's own dive. A dialog on top keeps the
-  // focus: the tank's files can fail during the dive, and the card that says so has Reload.
+  // (`covered`) it waits: Enter there is for the gate's own dive. So it does under the Atlas. A
+  // dialog on top keeps the focus: the tank's files can fail during the dive, and the card that
+  // says so has Reload.
   useEffect(() => {
-    if (covered || document.querySelector('[aria-modal="true"]')) return
+    if (covered || atlasOpen || document.querySelector('[aria-modal="true"]')) return
     const target = listRef.current?.querySelector(`[data-tank-id="${initialTankId}"]`)
       ?? listRef.current?.querySelector('.environment-card')
     target?.focus({ preventScroll: true })
-  }, [initialTankId, covered])
+  }, [initialTankId, covered, atlasOpen])
 
   // On leaving only: a reserve that finishes loading just after a pick changes `initialTankId`, and
   // clearing the timer then would leave every card disabled for good.

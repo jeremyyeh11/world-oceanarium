@@ -15,13 +15,14 @@ Status labels:
 
 ### Launch checklist fixes
 
-Status: `Current in development` — `v0.53.1-dev_3` (2026-12-27), branch `fix/launch-checklist`, from a launch
+Status: `Current in development` — `v0.53.1-dev_4` (2026-12-27), branch `fix/launch-checklist`, from a launch
 checklist run against clean `v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
 
 - [x] `npm audit`: 12 packages with known advisories down to none.
 - [x] Page description, share image, `robots.txt` and `sitemap.xml`.
 - [x] A 404 page in the site's own look.
 - [x] The loading screen says when the animals did not load, with Retry; no reserve opens without them.
+- [x] Safari gets the reserves' code back after a dropped connection.
 - [x] The landing card fits a phone held sideways, Enter always starts the dive, and the notched buttons show the keyboard focus.
 - [ ] Jeremy's review of the share image, the 404 page, that message and the sideways landing card.
 
@@ -958,7 +959,8 @@ Subtasks:
 - [ ] Structured data for search engines.
 - [ ] An accessibility audit. Already known: the closed controls menu keeps its buttons in the Tab order, unseen; a
   reserve card with the focus only brightens a little (its chamfered shape cuts the glow off); with the browser's text
-  at 150% or more, the landing title runs off the right of an upright phone.
+  at 150% or more, the landing title runs off the right of an upright phone; Tab still reaches everything behind the
+  open Atlas.
 - [ ] Written rollback steps for a bad release.
 - [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
 - [ ] README's current-release paragraph, which still describes `v0.14.0`.

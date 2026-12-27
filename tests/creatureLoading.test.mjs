@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { TANKS } from '../src/data/species.js'
 import { CREATURES_LIMIT_S, fetchCreatureRows } from '../src/utils/creatureRows.js'
 import { environmentProgress } from '../src/utils/environmentProgress.js'
+import { MISSING_CODE } from '../src/utils/missingCode.js'
 
 const ROWS = [{ id: 1, species: 'mola-alexandrini' }, { id: 2, species: 'amblygaster-sirm' }]
 const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve() }
@@ -110,9 +111,11 @@ test('the loading screen says it is the animals, with Retry and a way back', asy
       },
     }],
   }))
-  const screen = (state, creaturesMissing) => {
+  let drawn = null
+  const Screen = props => { drawn = EnvironmentLoader(props); return drawn }
+  const screen = (state, creaturesMissing, onRetry) => {
     globalThis.__dive = state
-    return renderToStaticMarkup(createElement(EnvironmentLoader, { tank, creaturesMissing }))
+    return renderToStaticMarkup(createElement(Screen, { tank, creaturesMissing, onRetry }))
   }
   // The animals' line also wins when the files failed too: Retry asks for both. It takes the focus
   // each time it comes back, so a second Enter tries again.
@@ -121,6 +124,26 @@ test('the loading screen says it is the animals, with Retry and a way back', asy
   }
   assert.match(screen(dive('error', 'a file failed'), false), /Signal lost.*a file failed.*>Retry</s)
   assert.doesNotMatch(screen(dive('activating'), false), /Signal lost|did not load|Retry/)
+  // Missing code comes first: the reload that brings it asks for the animals too.
+  for (const animals of [true, false]) {
+    const html = screen(dive('error', MISSING_CODE), animals)
+    assert.match(html, /Signal lost.*reload the page\..*autofocus[^>]*>Reload<.*>Reserves</s)
+    assert.doesNotMatch(html, /Retry|The animals/)
+  }
+  // What the first button does, by what is missing.
+  const heard = []
+  globalThis.window = { location: { reload: () => heard.push('reload') }, setTimeout() {} }
+  for (const error of [MISSING_CODE, 'a file failed']) {
+    screen(dive('error', error), false, () => heard.push('retry'))
+    const [first] = drawn.props.children.props.children.props.children
+    first.props.onClick()
+  }
+  delete globalThis.window
+  assert.deepEqual(heard, ['reload', 'retry'])
+  // A dialog on top keeps the focus.
+  globalThis.document = { querySelector: selector => (selector === '[aria-modal="true"]' ? {} : null) }
+  assert.match(screen(dive('activating'), true), />Retry</)
+  assert.doesNotMatch(screen(dive('activating'), true), /autofocus/)
 })
 
 // The hook itself, built as the app builds it, on just enough of React to run one hook: state,

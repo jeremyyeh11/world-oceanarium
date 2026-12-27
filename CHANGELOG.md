@@ -10,7 +10,7 @@ Versioning convention notes:
 
 ## v0.53.1 — Launch checklist fixes
 
-Status: in development (`v0.53.1-dev_3`, 2026-12-27), branch `fix/launch-checklist`,
+Status: in development (`v0.53.1-dev_4`, 2026-12-27), branch `fix/launch-checklist`,
 [PR #208](https://github.com/jeremyyeh11/world-oceanarium/pull/208). Awaiting Jeremy's review.
 Fixes from a launch checklist run against clean `v0.53.0`; what it left open is in ROADMAP (Launch checklist
 follow-ups).
@@ -23,9 +23,13 @@ follow-ups).
 - The species counts on the landing card and the reserve cards stay blank until the animals are in,
   instead of showing 0 or only the corals.
 - After any failure, that screen fits a phone held sideways with the browser's bars showing, and Retry has
-  the keyboard focus each time it appears.
+  the keyboard focus each time it appears, unless a dialog is on top.
+- In Safari, a connection that drops while the reserves' code loads no longer shuts the visitor out. Safari keeps
+  a failed preload, through a reload too (WebKit bug 270357), so Retry and Reload brought the same error until the
+  tab was closed. The build no longer preloads code (`modulePreload` in `vite.config.js`; the first reserve opens
+  about 0.1 s later), and when code is what is missing, the loading screen offers Reload instead of Retry.
 
-### Landing screen
+### Landing screen and keyboard
 
 - The landing card fits a phone held sideways: it opens at its rule, with the name on the left and Dive in on the
   right. Before, turning the phone put Dive in below the screen, out of reach, and opening the page sideways cut
@@ -37,6 +41,9 @@ follow-ups).
 - The notched buttons (Dive in, Retry, Reserves, Reload, Close, and OK in screenshot mode) show the keyboard focus: a
   ring inside the key, where that shape does not cut it off. On the bright ones (Dive in, Retry, Reload) nothing used to
   change. No ring after a tap or a click.
+- The Atlas keeps the keyboard focus when a reserve finishes loading behind it. It used to jump to that reserve's
+  card, where Enter opened it unseen. Closing the Atlas now puts the focus there.
+- The version label opens the changelog from the keyboard too, not only by tap or click.
 
 ### Sharing and search
 
@@ -44,7 +51,7 @@ follow-ups).
   it leads. Its title is now World Oceanarium, not "oceanarium".
 - `robots.txt` and `sitemap.xml` point search engines at the site's one page.
 - A wrong address shows a page in the site's own look with a way back (`404.html`, built with the app)
-  instead of Vercel's plain text.
+  instead of Vercel's own error page.
 
 ### Dependencies
 

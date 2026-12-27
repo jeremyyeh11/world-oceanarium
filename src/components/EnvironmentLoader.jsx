@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DEPTH_ZONES } from '../data/species'
 import { useEnvironmentLoading } from '../hooks/useEnvironmentLoading'
 import { environmentProgress } from '../utils/environmentProgress'
+import { MISSING_CODE } from '../utils/missingCode'
 import { reserveDepthRange } from '../utils/reserveDepth'
 import DiveDescent from './DiveDescent'
 
@@ -38,6 +39,8 @@ export default function EnvironmentLoader({ tank, creaturesMissing = false, onDo
   const { stage, progress, loaded, total } = environmentProgress(state, tank?.id, creaturesMissing)
   const ready = stage === 'ready'
   const failed = stage === 'error' && !retrying
+  // Comes before missing animals: the reload asks for those again too.
+  const codeMissing = state.error === MISSING_CODE
 
   useEffect(() => {
     const timer = window.setTimeout(() => setHeld(true), MIN_HOLD_MS)
@@ -67,7 +70,7 @@ export default function EnvironmentLoader({ tank, creaturesMissing = false, onDo
   if (retrying) readout = 'Trying again…'
   if (ready) readout = 'Arrived'
   if (failed) {
-    readout = creaturesMissing
+    readout = creaturesMissing && !codeMissing
       ? 'The animals did not load. Check your connection, then try again.'
       : state.error ?? 'The reserve failed to load.'
   }
@@ -93,7 +96,15 @@ export default function EnvironmentLoader({ tank, creaturesMissing = false, onDo
       >
         {failed && (
           <div className="environment-loader-actions">
-            <button type="button" className="crt-button crt-button--lumen" autoFocus onClick={retry}>Retry</button>
+            {/* The focus stays with a dialog on top, such as the notice that the tank's own code is missing. */}
+            <button
+              type="button"
+              className="crt-button crt-button--lumen"
+              autoFocus={!globalThis.document?.querySelector('[aria-modal="true"]')}
+              onClick={codeMissing ? () => window.location.reload() : retry}
+            >
+              {codeMissing ? 'Reload' : 'Retry'}
+            </button>
             <button type="button" className="crt-button" onClick={onBack}>Reserves</button>
           </div>
         )}

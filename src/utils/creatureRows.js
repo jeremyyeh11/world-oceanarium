@@ -2,7 +2,7 @@
 // tests/creatureLoading.test.mjs can run it.
 
 // A request that never answers has to end: no reserve opens without its animals. The rows are about
-// 18 kB compressed, so this leaves room for a slow phone. Only seconds on screen count: a locked
+// 23 kB compressed, so this leaves room for a slow phone. Only seconds on screen count: a locked
 // phone stops the network too, and the visitor would come back to a failure.
 export const CREATURES_LIMIT_S = 20
 

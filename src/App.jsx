@@ -389,6 +389,11 @@ export default function App() {
     }
   }
 
+  const openChangelog = () => {
+    setTopMenuOpen(false)
+    setChangelogOpen(true)
+  }
+
   const clearChangelogTap = () => {
     if (!changelogTapTimer.current) return
     window.clearTimeout(changelogTapTimer.current)
@@ -414,8 +419,7 @@ export default function App() {
     if (debugTapCount.current === 1) {
       changelogTapTimer.current = window.setTimeout(() => {
         changelogTapTimer.current = null
-        setTopMenuOpen(false)
-        setChangelogOpen(true)
+        openChangelog()
       }, CHANGELOG_TAP_DELAY_MS)
     }
 
@@ -562,6 +566,7 @@ export default function App() {
           speciesCountByTank={speciesCountByTank}
           initialTankId={mountedId}
           covered={landingOpen}
+          atlasOpen={encyclopediaOpen}
           onRank={rankTanks}
           onSelect={enterTank}
         />
@@ -754,6 +759,7 @@ export default function App() {
           </Suspense>
         </LoadErrorBoundary>
       )}
+      {/* Taps are counted as the pointer comes up. A click without one (`detail` 0) is Enter, Space or a screen reader. */}
       {!screenshotMode && (
         <button
           className="app-version-footnote"
@@ -762,6 +768,7 @@ export default function App() {
           aria-label="Show changelog"
           aria-haspopup="dialog"
           onPointerUp={handleDebugTap}
+          onClick={(event) => { if (event.detail === 0) openChangelog() }}
           onContextMenu={(event) => event.preventDefault()}
         >
           <span className="version-label-full">{APP_VERSION_LABEL}</span>

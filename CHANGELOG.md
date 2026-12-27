@@ -10,7 +10,8 @@ Versioning convention notes:
 
 ## v0.53.1 — Launch checklist fixes
 
-Status: in development (`v0.53.1-dev_3`, 2026-12-27), branch `fix/launch-checklist`. Awaiting Jeremy's review.
+Status: in development (`v0.53.1-dev_3`, 2026-12-27), branch `fix/launch-checklist`,
+[PR #208](https://github.com/jeremyyeh11/world-oceanarium/pull/208). Awaiting Jeremy's review.
 Fixes from a launch checklist run against clean `v0.53.0`; what it left open is in ROADMAP (Launch checklist
 follow-ups).
 

@@ -6,6 +6,7 @@ import { SPECIES, TANKS } from '../src/data/species.js'
 import { compileEnvironmentScene, holdScene } from '../src/loading/compileEnvironmentScene.js'
 import { runSlicedPreparation } from '../src/loading/runSlicedPreparation.js'
 import { MISSING_CODE } from '../src/utils/missingCode.js'
+import viteConfig from '../vite.config.js'
 
 const asset = name => ({ key: `gltf:${name}`, url: name, kind: 'gltf', estimatedBytes: 10 })
 const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve() }
@@ -451,4 +452,6 @@ for (const stage of ['setup', 'iteration']) {
   environmentLoader.dispose()
   lost.deregister()
 }
+// That reload helps in Safari only while the build preloads no code.
+assert.equal(viteConfig({ command: 'serve' }).build.modulePreload, false, 'Safari keeps a failed preload through a reload')
 console.log('environment loader: priority, cancellation, errors/retry, shared leases, budgets, retirement, idle/decode pressure, scene barriers, Suspense, disposal and 40-environment retention passed')

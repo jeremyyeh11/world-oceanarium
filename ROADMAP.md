@@ -960,7 +960,7 @@ Subtasks:
 - [ ] An accessibility audit. Already known: the closed controls menu keeps its buttons in the Tab order, unseen; a
   reserve card with the focus only brightens a little (its chamfered shape cuts the glow off); with the browser's text
   at 150% or more, the landing title runs off the right of an upright phone; Tab still reaches everything behind the
-  open Atlas.
+  open Atlas; closing the sources or the changelog leaves the focus on nothing.
 - [ ] Written rollback steps for a bad release.
 - [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
 - [ ] README's current-release paragraph, which still describes `v0.14.0`.

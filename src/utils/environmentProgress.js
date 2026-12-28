@@ -7,8 +7,9 @@
 // does not sit at the bottom while the reserve is still being put together.
 export const FILES_SHARE = 0.85
 
-// stage: 'idle' (not requested), 'fetching', 'building', 'ready' or 'error'.
-export function environmentProgress(state, id) {
+// stage: 'idle' (not requested), 'fetching', 'building', 'ready' or 'error'. A reserve does not open
+// without its animals (`creaturesMissing`, App.jsx), so their failure is the dive's too.
+export function environmentProgress(state, id, creaturesMissing = false) {
   const env = state.environments[id]
   const loaded = env?.loaded ?? 0
   const total = env?.total ?? 0
@@ -16,7 +17,7 @@ export function environmentProgress(state, id) {
   let stage = 'idle'
   let progress = (env?.progress ?? 0) * FILES_SHARE
   if (isTarget) {
-    if (state.phase === 'error') stage = 'error'
+    if (state.phase === 'error' || creaturesMissing) stage = 'error'
     else if (state.phase === 'ready' && state.activeId === id) { stage = 'ready'; progress = 1 }
     else if (state.phase === 'assets-ready' || state.phase === 'activating') {
       stage = 'building'

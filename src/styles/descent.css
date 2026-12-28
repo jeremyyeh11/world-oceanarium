@@ -422,6 +422,12 @@
     gap: 0.6rem;
   }
 
+  /* Retry and Reserves take their height and a gap out of the line. Added below it, they would run off
+     a phone held sideways: `vh` measures the screen as if the browser's bars were hidden. */
+  .descent.is-failed {
+    --descent-shaft: calc(clamp(7rem, 48vh, 14rem) - 3.35rem);
+  }
+
   .descent-tagline {
     display: none;
   }

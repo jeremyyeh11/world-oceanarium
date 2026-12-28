@@ -213,11 +213,10 @@
   filter: drop-shadow(0 0 7px rgba(127, 220, 242, 0.35));
 }
 
+/* The ring lies inside the key: its notched shape cuts off anything drawn around it. */
 .crt-button:focus-visible {
-  outline: none;
-  filter:
-    drop-shadow(0 0 1px var(--crt-lumen))
-    drop-shadow(0 0 8px rgba(127, 220, 242, 0.5));
+  outline: 2px solid currentColor;
+  outline-offset: -8px;
 }
 
 .crt-button:active {
@@ -338,10 +337,16 @@
     radial-gradient(ellipse at 50% 30%, rgb(10, 36, 61), rgb(2, 6, 13) 70%),
     var(--crt-void);
   pointer-events: auto;
-  overflow: hidden;
+  /* Holds the focus on load (LandingGate.jsx); only its button shows a ring. */
+  outline: none;
+  /* A screen too low for the card, or very large text, scrolls down to the rest of it. */
+  overflow: hidden auto;
 }
 
 /* Dive in swaps the card for the descent (descent.css); the gate stays opaque. */
+.landing-gate.is-descending {
+  overflow: hidden;
+}
 
 /* After the descent the water clears onto the selector. */
 .landing-gate.is-clearing {
@@ -521,6 +526,63 @@
 @media (max-width: 480px) {
   .landing-card {
     padding: 1.7rem 1.25rem 1.45rem;
+  }
+}
+
+/* A phone held sideways: the card opens at its rule, the name on the left and the way in on the right.
+   Its height is fixed, not in `vh`, which counts the screen as if the browser's bars were hidden: it fits
+   the 280px that a 360px wide phone has left. The limits are in em, so they follow a visitor's text size. */
+@media (min-width: 34em) and (max-height: 32em) {
+  .landing-gate {
+    padding: 0.75rem;
+  }
+
+  .landing-card {
+    display: grid;
+    grid-template-columns: auto 1px 1fr;
+    column-gap: 1.5rem;
+    width: min(36rem, 100%);
+    padding: 1.3rem 1.6rem;
+  }
+
+  .landing-eyebrow,
+  .landing-mark,
+  .landing-title,
+  .landing-tagline {
+    grid-column: 1;
+  }
+
+  .landing-mark {
+    width: 4.25rem;
+    margin: 0.2rem auto 0.55rem;
+  }
+
+  .landing-title {
+    font-size: 2.5rem;
+  }
+
+  .landing-tagline {
+    margin-top: 0.45rem;
+    font-size: 0.9rem;
+  }
+
+  .landing-rule {
+    grid-area: 1 / 2 / 5;
+    height: auto;
+    margin: 0;
+    background: linear-gradient(180deg, transparent, var(--crt-rule) 20%, var(--crt-rule) 80%, transparent);
+  }
+
+  .landing-readout {
+    grid-area: 1 / 3 / 3;
+    align-self: end;
+    margin-bottom: 1.1rem;
+    text-wrap: balance;
+  }
+
+  .landing-enter {
+    grid-area: 3 / 3 / 5;
+    align-self: start;
   }
 }
 

@@ -82,9 +82,10 @@ function cells(rows) {
 // standees: placed, never moving down the screen, dark until the diver reaches their depth.
 export default function DiveDescent({ eyebrow, title, tagline, progress = 0, readout, depthRange = [0, 200], scenery = null, arrived = false, failed = false, label = 'Loading', children = null }) {
   // The diver never climbs back up: loader progress can step back when a request is
-  // superseded or retried, and a rising diver reads as something going wrong.
+  // superseded or retried, and a rising diver reads as something going wrong. After a failure
+  // it stops, though files may still be coming in.
   const deepest = useRef(0)
-  deepest.current = Math.max(deepest.current, Math.min(1, Math.max(0, progress)))
+  if (!failed) deepest.current = Math.max(deepest.current, Math.min(1, Math.max(0, progress)))
   // Every dive starts at the surface: the first frame draws the diver at 0 m and the
   // next one hands it the real depth, so the transition carries it down from the top
   // even when most of the load was done before Dive in.

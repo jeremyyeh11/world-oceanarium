@@ -45,6 +45,11 @@ export default defineConfig(({ command }) => ({
   plugins: [onlyWebGPURenderer(), react()],
   define: { __ASSET_VERSIONS__: JSON.stringify(command === 'build' ? assetVersions() : {}) },
   build: {
+    // No `modulepreload` links: Safari remembers one that failed, through a reload too (WebKit bug 270357), so after
+    // one dropped connection no reserve opened in that tab again. Without them the first one opens about 0.1 s later.
+    modulePreload: false,
+    // The 404 page is built with the app, not copied from public/, so both use the same hashed fonts.
+    rollupOptions: { input: ['index.html', '404.html'].map(page => fileURLToPath(new URL(page, import.meta.url))) },
     // Small font subsets stay files: inlined, every visitor would download all of them.
     assetsInlineLimit: file => (file.endsWith('.woff2') ? false : undefined),
   },

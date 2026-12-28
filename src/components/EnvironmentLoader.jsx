@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DEPTH_ZONES } from '../data/species'
 import { useEnvironmentLoading } from '../hooks/useEnvironmentLoading'
 import { environmentProgress } from '../utils/environmentProgress'
+import { MISSING_CODE } from '../utils/missingCode'
 import { reserveDepthRange } from '../utils/reserveDepth'
 import DiveDescent from './DiveDescent'
 
@@ -15,6 +16,8 @@ const ARRIVE_MS = 650
 // Must match environment-loader-clear in environments.css.
 const CLEAR_MS = 700
 const CLEAR_REDUCED_MS = 200
+// Offline, a retry fails at once; without a moment of trying again the button would look dead.
+const RETRY_HOLD_MS = 900
 
 function prefersReducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -24,16 +27,20 @@ function prefersReducedMotion() {
  * Covers the reserve while the environment loader fetches its files and the scene
  * builds, then clears once the loader has acknowledged this reserve's first rendered
  * frame (`phase: 'ready'`, docs/environment-loading.md). Mounted fresh (keyed) per visit.
+ * `creaturesMissing`: the animals did not load, so the reserve cannot open either.
  */
-export default function EnvironmentLoader({ tank, onDone, onRetry, onBack }) {
+export default function EnvironmentLoader({ tank, creaturesMissing = false, onDone, onRetry, onBack }) {
   const state = useEnvironmentLoading()
   const [held, setHeld] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [retrying, setRetrying] = useState(false)
   const timers = useRef([])
 
-  const { stage, progress, loaded, total } = environmentProgress(state, tank?.id)
+  const { stage, progress, loaded, total } = environmentProgress(state, tank?.id, creaturesMissing)
   const ready = stage === 'ready'
-  const failed = stage === 'error'
+  const failed = stage === 'error' && !retrying
+  // Comes before missing animals: the reload asks for those again too.
+  const codeMissing = state.error === MISSING_CODE
 
   useEffect(() => {
     const timer = window.setTimeout(() => setHeld(true), MIN_HOLD_MS)
@@ -51,11 +58,22 @@ export default function EnvironmentLoader({ tank, onDone, onRetry, onBack }) {
 
   useEffect(() => () => timers.current.forEach(timer => window.clearTimeout(timer)), [])
 
+  const retry = () => {
+    setRetrying(true)
+    timers.current.push(window.setTimeout(() => setRetrying(false), RETRY_HOLD_MS))
+    onRetry?.()
+  }
+
   const zone = DEPTH_ZONE_BY_ID.get(tank?.depthZone)
   let readout = `Fetching · ${loaded} / ${total} files`
   if (stage === 'building') readout = 'Building the reserve…'
+  if (retrying) readout = 'Trying again…'
   if (ready) readout = 'Arrived'
-  if (failed) readout = state.error ?? 'The reserve failed to load.'
+  if (failed) {
+    readout = creaturesMissing && !codeMissing
+      ? 'The animals did not load. Check your connection, then try again.'
+      : state.error ?? 'The reserve failed to load.'
+  }
 
   return (
     <div
@@ -78,7 +96,15 @@ export default function EnvironmentLoader({ tank, onDone, onRetry, onBack }) {
       >
         {failed && (
           <div className="environment-loader-actions">
-            <button type="button" className="crt-button crt-button--lumen" onClick={onRetry}>Retry</button>
+            {/* The focus stays with a dialog on top, such as the notice that the tank's own code is missing. */}
+            <button
+              type="button"
+              className="crt-button crt-button--lumen"
+              autoFocus={!globalThis.document?.querySelector('[aria-modal="true"]')}
+              onClick={codeMissing ? () => window.location.reload() : retry}
+            >
+              {codeMissing ? 'Reload' : 'Retry'}
+            </button>
             <button type="button" className="crt-button" onClick={onBack}>Reserves</button>
           </div>
         )}

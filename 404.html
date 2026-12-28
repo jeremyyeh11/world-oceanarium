@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Page not found · World Oceanarium</title>
+    <!-- Vercel serves this page, with status 404, for an address that does not exist. It carries its
+         own few styles so it needs neither the app nor a script; they copy the landing card's
+         (src/styles/crt.css). Links start at the root: the page answers at any depth. -->
+    <style>
+      @font-face {
+        font-family: 'Pixelify Sans';
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(/src/fonts/pixelify-sans-400-700-latin.woff2) format('woff2');
+      }
+
+      @font-face {
+        font-family: 'IBM Plex Mono';
+        font-weight: 400;
+        font-display: swap;
+        src: url(/src/fonts/ibm-plex-mono-400-latin.woff2) format('woff2');
+      }
+
+      :root {
+        color-scheme: dark;
+      }
+
+      body {
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        padding: 1.25rem;
+        background: radial-gradient(ellipse at 50% 30%, rgb(10, 36, 61), rgb(2, 6, 13) 70%) #02060d;
+        color: #e6f6ff;
+        font-family: 'Pixelify Sans', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        text-align: center;
+      }
+
+      /* The tube film over the whole site (.crt-screen). */
+      body::after {
+        content: '';
+        position: fixed;
+        inset: 0;
+        background:
+          radial-gradient(ellipse at 50% 45%, transparent 62%, rgba(2, 6, 13, 0.42) 100%),
+          repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.12) 0, rgba(0, 0, 0, 0.12) 1px, transparent 1px, transparent 3px);
+        opacity: 0.3;
+        pointer-events: none;
+      }
+
+      main {
+        box-sizing: border-box;
+        width: min(30rem, 100%);
+        padding: 2.1rem 1.9rem 1.75rem;
+        background: linear-gradient(180deg, #0d3050 0 3px, #061a2c 3px);
+        box-shadow:
+          0 0 0 1px #17466b,
+          0 0 30px rgba(127, 220, 242, 0.1),
+          0 18px 50px rgba(2, 6, 13, 0.5);
+      }
+
+      .eyebrow {
+        margin: 0 0 0.5rem;
+        color: #7fdcf2;
+        font-size: 0.8rem;
+        font-weight: 500;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        text-shadow: 0 0 8px rgba(127, 220, 242, 0.3);
+      }
+
+      .mark {
+        width: clamp(4.25rem, 18vw, 5.5rem);
+        aspect-ratio: 323 / 326;
+        margin: 0.4rem auto 0.8rem;
+        background: #e6f6ff;
+        -webkit-mask: url('/logo-mark.png') center / contain no-repeat;
+        mask: url('/logo-mark.png') center / contain no-repeat;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(2.35rem, 9.5vw, 3.5rem);
+        font-weight: 700;
+        line-height: 0.96;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        text-shadow:
+          -1px 1px 1px rgba(240, 127, 164, 0.5),
+          1px -1px 1px rgba(127, 220, 242, 0.5),
+          0 0 22px rgba(127, 220, 242, 0.25);
+      }
+
+      .copy {
+        margin: 1rem 0 1.5rem;
+        color: #7fa6c4;
+        font: 0.86rem/1.5 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        text-wrap: balance;
+      }
+
+      a {
+        position: relative;
+        isolation: isolate;
+        display: block;
+        padding: 0.8rem 0.5rem;
+        color: #04222c;
+        font-size: 1.05rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-decoration: none;
+        text-transform: uppercase;
+      }
+
+      /* The notched key lies behind the words: cut from the link itself, it would clip the focus ring. */
+      a::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        clip-path: polygon(
+          0 8px, 4px 8px, 4px 4px, 8px 4px, 8px 0,
+          calc(100% - 8px) 0, calc(100% - 8px) 4px, calc(100% - 4px) 4px, calc(100% - 4px) 8px, 100% 8px,
+          100% calc(100% - 8px), calc(100% - 4px) calc(100% - 8px), calc(100% - 4px) calc(100% - 4px),
+          calc(100% - 8px) calc(100% - 4px), calc(100% - 8px) 100%,
+          8px 100%, 8px calc(100% - 4px), 4px calc(100% - 4px), 4px calc(100% - 8px), 0 calc(100% - 8px)
+        );
+        background: linear-gradient(180deg, #a8ecff 0 4px, #7fdcf2 4px calc(100% - 5px), #4a9cb3 calc(100% - 5px));
+      }
+
+      a:hover {
+        filter: drop-shadow(0 0 12px rgba(127, 220, 242, 0.5));
+      }
+
+      a:focus-visible {
+        outline: 2px solid #e6f6ff;
+        outline-offset: 4px;
+      }
+
+      a:active {
+        transform: translateY(2px);
+      }
+
+      /* On a phone the side space follows the screen, not the text size, so large text still fits. */
+      @media (max-width: 480px) {
+        body {
+          padding: 1.25rem 5vw;
+        }
+
+        main {
+          padding: 1.7rem 5vw 1.45rem;
+        }
+      }
+
+      /* A phone on its side: the mark makes room for the way back. */
+      @media (max-height: 480px) {
+        .mark {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">Signal lost · 404</p>
+      <div class="mark" aria-hidden="true"></div>
+      <h1>Page<br />not found</h1>
+      <p class="copy">There is only open water at this address.</p>
+      <a href="/">Back to the oceanarium</a>
+    </main>
+  </body>
+</html>

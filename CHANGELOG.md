@@ -8,6 +8,56 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
+## v0.53.1 — Launch checklist fixes
+
+Status: clean `v0.53.1` (2026-12-28), accepted from `v0.53.1-dev_4`, branch `fix/launch-checklist`,
+[PR #208](https://github.com/jeremyyeh11/world-oceanarium/pull/208).
+Fixes from a launch checklist run against clean `v0.53.0`; what it left open is in ROADMAP (Launch checklist
+follow-ups).
+
+### Loading
+
+- No reserve opens without its animals. When their request fails, comes back empty or gives no answer in
+  20 seconds, the loading screen says so and offers Retry; picking a reserve asks again too. Before, a
+  failed request opened an empty reserve, and one that never answered kept the loading screen up for good.
+- The species counts on the landing card and the reserve cards stay blank until the animals are in,
+  instead of showing 0 or only the corals.
+- After any failure, that screen fits a phone held sideways with the browser's bars showing, and Retry has
+  the keyboard focus each time it appears, unless a dialog is on top.
+- In Safari, a connection that drops while the reserves' code loads no longer shuts the visitor out. Safari keeps
+  a failed preload, through a reload too (WebKit bug 270357), so Retry and Reload brought the same error until the
+  tab was closed. The build no longer preloads code (`modulePreload` in `vite.config.js`; the first reserve opens
+  about 0.1 s later), and when code is what is missing, the loading screen offers Reload instead of Retry.
+
+### Landing screen and keyboard
+
+- The landing card fits a phone held sideways: it opens at its rule, with the name on the left and Dive in on the
+  right. Before, turning the phone put Dive in below the screen, out of reach, and opening the page sideways cut
+  off the logo. Where the card is still too tall (a very low window, very large text), the screen scrolls down to the
+  rest of it.
+- Enter and Space start the dive whatever has loaded behind the card. Once a reserve had, they used to open it there,
+  with nothing to see. Everything behind the card is now out of the keyboard's reach until the dive has cleared it; then
+  the first reserve card has the focus, and a key still held down does not pick it.
+- The notched buttons (Dive in, Retry, Reserves, Reload, Close, and OK in screenshot mode) show the keyboard focus: a
+  ring inside the key, where that shape does not cut it off. On the bright ones (Dive in, Retry, Reload) nothing used to
+  change. No ring after a tap or a click.
+- The Atlas keeps the keyboard focus when a reserve finishes loading behind it. It used to jump to that reserve's
+  card, where Enter opened it unseen. Closing the Atlas now puts the focus there.
+- The version label opens the changelog from the keyboard too, not only by tap or click.
+
+### Sharing and search
+
+- The page has a description, share tags and a picture (`public/share.jpg`), so a shared link shows where
+  it leads. Its title is now World Oceanarium, not "oceanarium".
+- `robots.txt` and `sitemap.xml` point search engines at the site's one page.
+- A wrong address shows a page in the site's own look with a way back (`404.html`, built with the app)
+  instead of Vercel's own error page.
+
+### Dependencies
+
+- `npm audit fix` clears 12 packages with known advisories (2 critical, 6 high), Vite 6.4.2 to 6.4.6
+  among them. Patch and minor versions only; the ranges in `package.json` stay as they were.
+
 ## v0.53.0 — Lighting redesign on a new renderer
 
 Status: clean `v0.53.0` (2026-12-24), accepted from `v0.53.0-dev_5`, branch `feat/painted-water`, which continues

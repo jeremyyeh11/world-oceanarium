@@ -32,13 +32,16 @@ export default function LandingGate({ speciesCount, descent = null, onDive, onEn
   const [held, setHeld] = useState(false)
   const [forced, setForced] = useState(false)
   const timers = useRef([])
+  const gateRef = useRef(null)
   const enterRef = useRef(null)
   const diving = phase !== 'idle'
 
   const later = (fn, ms) => { timers.current.push(window.setTimeout(fn, ms)) }
 
+  // The focus goes to the gate, not to Dive in: a browser outlines a button that a script focuses on
+  // load, on a phone too. Enter works from here all the same (below), and Tab goes to the button.
   useEffect(() => {
-    enterRef.current?.focus()
+    gateRef.current?.focus()
     const pending = timers.current
     return () => pending.forEach(timer => window.clearTimeout(timer))
   }, [])
@@ -67,15 +70,14 @@ export default function LandingGate({ speciesCount, descent = null, onDive, onEn
     }, reduced ? 0 : ARRIVE_MS)
   }, [phase, arrived, onEnter])
 
-  // Enter/Space already fire the button; this catches the impatient-keypress case
-  // where focus has drifted off it. It bypasses the button entirely, so the
-  // once-only guard lives inside startDive.
+  // Enter/Space already fire the button; this presses it for them from everywhere else:
+  // the gate, which has the focus on load, or wherever focus has drifted.
   useEffect(() => {
     const enterOnKey = (event) => {
       if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Escape') return
       if (event.target instanceof HTMLButtonElement) return
       event.preventDefault()
-      startDive()
+      enterRef.current?.click()
     }
 
     window.addEventListener('keydown', enterOnKey)
@@ -107,10 +109,12 @@ export default function LandingGate({ speciesCount, descent = null, onDive, onEn
 
   return (
     <div
+      ref={gateRef}
       className="landing-gate"
       role="dialog"
       aria-modal="true"
       aria-labelledby="landing-title"
+      tabIndex={-1}
     >
 
       {/* No crt-banded here — the fixed .crt-screen film already bands this, and

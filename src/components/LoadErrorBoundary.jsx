@@ -1,4 +1,5 @@
 import { Component } from 'react'
+import { MISSING_CODE } from '../utils/missingCode'
 import '../styles/load-error.css'
 
 // Around the parts of the app that download as files of their own (App.jsx): one that cannot be
@@ -18,7 +19,7 @@ export default class LoadErrorBoundary extends Component {
       <div className="load-error" role="alertdialog" aria-modal="true" aria-labelledby="load-error-title" aria-describedby="load-error-copy">
         <div className="load-error-card crt-panel">
           <h2 id="load-error-title" className="load-error-title">{title}</h2>
-          <p id="load-error-copy" className="load-error-copy">A file did not load. Check your connection, then reload the page.</p>
+          <p id="load-error-copy" className="load-error-copy">{MISSING_CODE}</p>
           <div className="load-error-actions">
             <button type="button" className="crt-button crt-button--lumen" autoFocus onClick={() => window.location.reload()}>Reload</button>
             {onClose && <button type="button" className="crt-button" onClick={onClose}>Close</button>}

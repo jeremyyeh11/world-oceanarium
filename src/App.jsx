@@ -98,6 +98,8 @@ export default function App() {
   const audioResumeTimers = useRef([])
   const audioNeedsGestureResume = useRef(false)
   const creatureData = useCreatures()
+  // The animals did not load. Every reserve waits for them, so the loading screen says so.
+  const creaturesMissing = !creatureData.loading && creatureData.creatures.length === 0
 
   // Persisted swim state (fishRuntimeStore) is keyed by creature id and only ever grows as tanks
   // are visited. When the live data set changes, drop snapshots for creatures that no longer
@@ -387,6 +389,11 @@ export default function App() {
     }
   }
 
+  const openChangelog = () => {
+    setTopMenuOpen(false)
+    setChangelogOpen(true)
+  }
+
   const clearChangelogTap = () => {
     if (!changelogTapTimer.current) return
     window.clearTimeout(changelogTapTimer.current)
@@ -412,8 +419,7 @@ export default function App() {
     if (debugTapCount.current === 1) {
       changelogTapTimer.current = window.setTimeout(() => {
         changelogTapTimer.current = null
-        setTopMenuOpen(false)
-        setChangelogOpen(true)
+        openChangelog()
       }, CHANGELOG_TAP_DELAY_MS)
     }
 
@@ -485,13 +491,14 @@ export default function App() {
   // The landing descent follows the first reserve warming under the gate: the one the
   // selector ranked first, which rankTanks requested.
   const bootTank = TANKS.find(t => t.id === (environmentLoading.requestedId ?? tankRanking?.[0])) ?? null
-  const bootDescent = environmentProgress(environmentLoading, bootTank?.id)
+  const bootDescent = environmentProgress(environmentLoading, bootTank?.id, creaturesMissing)
   // Per tank: its live species on this build's roster (`creaturesForTank`), plus those that live in
-  // its landscape (`landscapeSpecies`, the corals), which have no rows.
-  const speciesByTank = new Map(TANKS.map(tank => [tank.id, new Set([
+  // its landscape (`landscapeSpecies`, the corals), which have no rows. Empty until the animals are
+  // in: the corals alone would read as the whole count.
+  const speciesByTank = new Map(TANKS.map(tank => [tank.id, new Set(creatureData.creatures.length > 0 ? [
     ...creaturesForTank(creatureData.creatures, tank).map(creature => creature.species),
     ...(tank.landscapeSpecies ?? []),
-  ])]))
+  ] : [])]))
   const speciesCountByTank = new Map([...speciesByTank].map(([id, species]) => [id, species.size]))
   // The landing count is the union of the tanks, so rows for species no tank on this build shows
   // yet (one written ahead of its release, a hidden stand-in) are not counted.
@@ -513,6 +520,8 @@ export default function App() {
   // same canvas.
   const enterTank = (tankId) => {
     setViewingTankId(tankId)
+    // Every dive asks again for animals that did not load.
+    if (creaturesMissing) creatureData.reload()
     const env = environmentLoading
     const warm = tankId === mountedId && env.requestedId === tankId && env.phase === 'ready' && env.activeId === tankId
     if (!warm && (env.requestedId !== tankId || env.phase === 'error')) requestEnvironment(tankId)
@@ -520,8 +529,10 @@ export default function App() {
     setLoaderOpen(true)
   }
 
+  // The animals, the reserve's files, or both when the connection dropped.
   const retryTank = () => {
-    if (viewingTankId) requestEnvironment(viewingTankId)
+    if (creaturesMissing) creatureData.reload()
+    if (viewingTankId && environmentLoading.phase === 'error') requestEnvironment(viewingTankId)
   }
 
   // Leaving pauses the tank under the selector rather than unmounting it, so the WebGL
@@ -546,13 +557,16 @@ export default function App() {
     <>
       {page}
       {/* Mounted under the landing gate, so the dive clears straight onto it and its
-          ranking can start warming the likeliest tank while the gate is still up. */}
+          ranking can start warming the likeliest tank while the gate is still up. Every
+          control behind the gate is inert until then: Tab and Enter belong to the gate. */}
       {!inTank && (
         <EnvironmentSelector
           tanks={TANKS}
           biomesById={BIOME_BY_ID}
           speciesCountByTank={speciesCountByTank}
           initialTankId={mountedId}
+          covered={landingOpen}
+          atlasOpen={encyclopediaOpen}
           onRank={rankTanks}
           onSelect={enterTank}
         />
@@ -561,6 +575,7 @@ export default function App() {
         <EnvironmentLoader
           key={tankVisit}
           tank={viewingTank}
+          creaturesMissing={creaturesMissing}
           onDone={closeLoader}
           onRetry={retryTank}
           onBack={returnToSelector}
@@ -587,7 +602,7 @@ export default function App() {
         </button>
       )}
       {!screenshotMode && (
-        <div className={`top-controls${topMenuOpen ? ' is-open' : ''}`} ref={topControlsRef}>
+        <div className={`top-controls${topMenuOpen ? ' is-open' : ''}`} ref={topControlsRef} inert={landingOpen}>
           {/* Search and the Atlas both lead to a followed fish or a full-screen page; the
               diver keeps only the menu, which is also the way back up on a phone. */}
           {inTank && !diverMode && <SearchControl creatures={creatureData.creatures} active />}
@@ -744,13 +759,16 @@ export default function App() {
           </Suspense>
         </LoadErrorBoundary>
       )}
+      {/* Taps are counted as the pointer comes up. A click without one (`detail` 0) is Enter, Space or a screen reader. */}
       {!screenshotMode && (
         <button
           className="app-version-footnote"
           type="button"
+          inert={landingOpen}
           aria-label="Show changelog"
           aria-haspopup="dialog"
           onPointerUp={handleDebugTap}
+          onClick={(event) => { if (event.detail === 0) openChangelog() }}
           onContextMenu={(event) => event.preventDefault()}
         >
           <span className="version-label-full">{APP_VERSION_LABEL}</span>

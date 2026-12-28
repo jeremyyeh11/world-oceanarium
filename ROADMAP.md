@@ -163,6 +163,21 @@ Review gates:
 
 ## Shipped, with open follow-ups
 
+### Launch checklist fixes
+
+Status: shipped in clean `v0.53.1` (2026-12-28), accepted from `v0.53.1-dev_4`,
+[PR #208](https://github.com/jeremyyeh11/world-oceanarium/pull/208), from a launch checklist run against clean
+`v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
+
+- [x] `npm audit`: 12 packages with known advisories down to none.
+- [x] Page description, share image, `robots.txt` and `sitemap.xml`.
+- [x] A 404 page in the site's own look.
+- [x] The loading screen says when the animals did not load, with Retry; no reserve opens without them.
+- [x] Safari gets the reserves' code back after a dropped connection.
+- [x] The landing card fits a phone held sideways, Enter always starts the dive, and the notched buttons show the keyboard focus.
+- [x] Jeremy accepted #208 for clean promotion and merge on 2026-12-28.
+- [ ] On a real iPhone: the sideways landing card, and Reload after a lost connection. `Backlog`
+
 ### Lighting redesign
 
 Status: shipped in clean `v0.53.0` (2026-12-24), accepted from `v0.53.0-dev_5`,
@@ -932,6 +947,25 @@ Still open, unblocked:
 
 Explicitly rejected — do not re-propose:
 - `backdrop-filter` cleanup over the live canvas. `crt-retrofit.css` already zeroes `.tank-switcher`, `.tank-back-button`, `.fish-search-input`, `.screenshot-help-card`, `.debug-panel` and `.focus-hint`; what survives the cascade is small buttons and the encyclopedia panels, which is not worth the churn.
+
+#### Launch checklist follow-ups
+
+Status: `Backlog` — left open by the launch checklist run against clean `v0.53.0` (2026-12-25, `v0.53.1` bucket).
+
+Subtasks:
+- [ ] A browser smoke test in CI: the tests never open the page.
+- [ ] Error tracking and an uptime alert, so a broken page is noticed before a visitor reports it.
+- [ ] A restore script for the creature backups, and one tested restore; `npm run backup:creatures` only writes them.
+- [ ] A slow-network check of the first load and of entering a reserve.
+- [ ] A privacy page: the site runs Vercel Analytics and Speed Insights.
+- [ ] Structured data for search engines.
+- [ ] An accessibility audit. Already known: the closed controls menu keeps its buttons in the Tab order, unseen; a
+  reserve card with the focus only brightens a little (its chamfered shape cuts the glow off); with the browser's text
+  at 150% or more, the landing title runs off the right of an upright phone; Tab still reaches everything behind the
+  open Atlas; closing the sources or the changelog leaves the focus on nothing.
+- [ ] Written rollback steps for a bad release.
+- [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
+- [ ] README's current-release paragraph, which still describes `v0.14.0`.
 
 ## Feature backlog
 

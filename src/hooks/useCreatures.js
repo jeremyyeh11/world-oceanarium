@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { CREATURES } from '../data/species'
 import { APP_VERSION } from '../version'
+import { fetchCreatureRows } from '../utils/creatureRows'
 import { hashString } from '../utils/hash'
 import { ACTIVE_SPECIES_NAMES, SPECIES_BY_NAME, SPECIES_NAME_BY_ALIAS, speciesForLifeStage } from '../utils/speciesLookup'
 const DEFAULT_SIZE_RANGE = [0.9, 1.1]
@@ -104,10 +105,9 @@ function resolveCreaturesUrl() {
   return `${SUPABASE_URL}/rest/v1/${SUPABASE_CREATURES_TABLE}?select=*&alive=eq.true&order=id.asc`
 }
 
-// `loading` exists because `source` cannot answer "has the fetch finished?".
-// Its initial value is indistinguishable from a fetch that legitimately returned
-// zero rows, so anything gating on creature data (the landing gate's readiness,
-// for one) needs an explicit flag rather than an inference.
+// `loading` exists because `source` cannot answer "has the request finished?": it starts as
+// `supabase-empty`, before any answer. App.jsx tells by it whether the animals are still on
+// their way or did not load.
 const EMPTY_CREATURE_STATE = {
   creatures: [],
   source: 'supabase-empty',
@@ -121,6 +121,13 @@ function staticDevCreatures() {
 
 export function useCreatures() {
   const [state, setState] = useState(EMPTY_CREATURE_STATE)
+  const [request, setRequest] = useState(0)
+
+  // Asks again after a failure. Only for when there are no animals: it starts from none.
+  const reload = useCallback(() => {
+    setState(EMPTY_CREATURE_STATE)
+    setRequest(count => count + 1)
+  }, [])
 
   useEffect(() => {
     const creaturesUrl = resolveCreaturesUrl()
@@ -137,26 +144,15 @@ export function useCreatures() {
 
     const controller = new AbortController()
 
-    async function fetchCreatureRows(url) {
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        },
-      })
-
-      if (!response.ok) {
-        throw new Error(`Supabase creatures fetch failed (${response.status})`)
-      }
-
-      const rows = await response.json()
-      return Array.isArray(rows) ? rows : []
-    }
-
     async function loadCreatures() {
       try {
-        const rows = await fetchCreatureRows(creaturesUrl)
+        const rows = await fetchCreatureRows(creaturesUrl, {
+          signal: controller.signal,
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          },
+        })
         const creatures = creaturesFromRows(rows)
 
         if (ALLOW_STATIC_DEV_CREATURES && creatures.length === 0) {
@@ -169,6 +165,9 @@ export function useCreatures() {
           return
         }
 
+        // An empty answer is a failure too: the oceanarium is never empty.
+        if (creatures.length === 0) throw new Error(`Supabase returned no creatures (${rows.length} rows)`)
+
         setState({
           creatures,
           source: SUPABASE_CREATURES_TABLE === 'creatures_dev' ? 'supabase-dev' : 'supabase',
@@ -177,6 +176,8 @@ export function useCreatures() {
         })
       } catch (error) {
         if (controller.signal.aborted) return
+        // The debug panel shows this too, but only in a reserve, and none opens without animals.
+        console.error('The animals did not load', error)
         setState({
           creatures: [],
           source: 'supabase-error',
@@ -188,7 +189,7 @@ export function useCreatures() {
 
     loadCreatures()
     return () => controller.abort()
-  }, [])
+  }, [request])
 
-  return state
+  return { ...state, reload }
 }

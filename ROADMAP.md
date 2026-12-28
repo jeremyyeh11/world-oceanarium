@@ -170,7 +170,7 @@ Status: shipped in clean `v0.53.1` (2026-12-28), accepted from `v0.53.1-dev_4`,
 `v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
 
 - [x] `npm audit`: 12 packages with known advisories down to none.
-- [x] Page description, share image, `robots.txt` and `sitemap.xml`.
+- [x] Page description, share image, `robots.txt` and `sitemap.xml`; they name world-oceanarium.com since `v0.53.2` (#209).
 - [x] A 404 page in the site's own look.
 - [x] The loading screen says when the animals did not load, with Retry; no reserve opens without them.
 - [x] Safari gets the reserves' code back after a dropped connection.
@@ -963,7 +963,10 @@ Subtasks:
   reserve card with the focus only brightens a little (its chamfered shape cuts the glow off); with the browser's text
   at 150% or more, the landing title runs off the right of an upright phone; Tab still reaches everything behind the
   open Atlas; closing the sources or the changelog leaves the focus on nothing.
-- [ ] Written rollback steps for a bad release.
+- [ ] Written rollback steps for a bad release. Know first: the one-year cache rule for `/assets` in `vercel.json` also
+  covers missing files, so a Chrome that once got a 404 for a code file keeps failing on that name, through Reload too.
+  An older deployment promoted again brings its old names back; a new version makes new ones. Fetching the file with
+  `cache: 'reload'` before the reload cures it.
 - [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
 - [ ] README's current-release paragraph, which still describes `v0.14.0`.
 

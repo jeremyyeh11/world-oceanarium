@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://world-oceanarium-three.vercel.app/sitemap.xml
+Sitemap: https://world-oceanarium.com/sitemap.xml

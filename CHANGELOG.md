@@ -8,6 +8,17 @@ Versioning convention notes:
 - Before the dev-patch convention, changes are grouped by minor version (`v0.6.x`, `v0.5.x`, etc.).
 - Earliest unversioned work is grouped as `pre-v0.x`.
 
+## v0.53.2 — The site's own address
+
+Status: clean `v0.53.2` (2026-12-28), branch `fix/site-address`,
+[PR #209](https://github.com/jeremyyeh11/world-oceanarium/pull/209), from `main` at `v0.53.1`, before that went live.
+
+### Sharing and search
+
+- The page's canonical link and share tags, `robots.txt` and `sitemap.xml` name the site's own address,
+  https://world-oceanarium.com. `v0.53.1` named the `vercel.app` address there, so search engines could have listed
+  that one instead. `tests/sitePages.test.mjs` now checks the address itself, not only that the files agree on one.
+
 ## v0.53.1 — Launch checklist fixes
 
 Status: clean `v0.53.1` (2026-12-28), accepted from `v0.53.1-dev_4`, branch `fix/launch-checklist`,

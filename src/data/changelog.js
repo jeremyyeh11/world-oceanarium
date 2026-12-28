@@ -9,7 +9,7 @@
 export const VISITOR_CHANGELOG = [
   {
     version: 'v0.53.1',
-    date: '2026-12-27',
+    date: '2026-12-28',
     title: 'An easier way in',
     changes: [
       ['fix', 'The welcome screen now fits a phone held sideways, with Dive in always in reach.'],

@@ -170,7 +170,7 @@ Status: shipped in clean `v0.53.1` (2026-12-28), accepted from `v0.53.1-dev_4`,
 `v0.53.0`. What it left open is in the Maintenance backlog, Launch checklist follow-ups.
 
 - [x] `npm audit`: 12 packages with known advisories down to none.
-- [x] Page description, share image, `robots.txt` and `sitemap.xml`.
+- [x] Page description, share image, `robots.txt` and `sitemap.xml`; they name world-oceanarium.com since `v0.53.2` (#209).
 - [x] A 404 page in the site's own look.
 - [x] The loading screen says when the animals did not load, with Retry; no reserve opens without them.
 - [x] Safari gets the reserves' code back after a dropped connection.

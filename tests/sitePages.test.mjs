@@ -9,7 +9,7 @@ const index = read('index.html')
 const meta = name => index.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`))?.[1]
 
 const site = index.match(/<link rel="canonical" href="([^"]+)"/)?.[1]
-assert.match(site, /^https:\/\/[^/]+\/$/)
+assert.equal(site, 'https://world-oceanarium.com/', "the site's own address, not the vercel.app one")
 assert.equal(meta('og:url'), site)
 assert.match(read('public/robots.txt'), new RegExp(`^Sitemap: ${site}sitemap\\.xml\\r?$`, 'm'))
 assert.deepEqual([...read('public/sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]), [site])

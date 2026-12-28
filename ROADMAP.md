@@ -963,7 +963,10 @@ Subtasks:
   reserve card with the focus only brightens a little (its chamfered shape cuts the glow off); with the browser's text
   at 150% or more, the landing title runs off the right of an upright phone; Tab still reaches everything behind the
   open Atlas; closing the sources or the changelog leaves the focus on nothing.
-- [ ] Written rollback steps for a bad release.
+- [ ] Written rollback steps for a bad release. Know first: the one-year cache rule for `/assets` in `vercel.json` also
+  covers missing files, so a Chrome that once got a 404 for a code file keeps failing on that name, through Reload too.
+  An older deployment promoted again brings its old names back; a new version makes new ones. Fetching the file with
+  `cache: 'reload'` before the reload cures it.
 - [ ] The six staghorn JPGs (`public/models/landscape/staghorn-*.jpg`, 5.9 MB) as WebP.
 - [ ] README's current-release paragraph, which still describes `v0.14.0`.
 
